@@ -26,7 +26,7 @@ $("shopping").onclick=e=>{const c=e.target.dataset.check,d=e.target.dataset.delS
 $("orderForm").onsubmit=e=>{e.preventDefault();const kind=$("orderKind").value,status=$("orderStatus").value;const labels={delivered:"Delivered",partial:"Partially delivered",pending:"Not delivered",cancelled:"Cancelled"};state.orders.unshift({id:Date.now(),name:$("orderName").value.trim(),qty:Number($("orderQty").value),unit:$("orderUnit").value.trim(),kind,status,statusLabel:labels[status]});save();e.target.reset();render();toast("Order added to review")};
 $("orders").onclick=e=>{const accept=Number(e.target.dataset.accept),del=Number(e.target.dataset.delOrder);if(accept){const o=state.orders.find(x=>x.id===accept);if(o){state.items.push({id:Date.now(),name:o.name,qty:o.qty,unit:o.unit,category:"Other",expiry:"",location:"",source:"order-review"});state.orders=state.orders.filter(x=>x.id!==accept);toast("Delivered quantity added to stock")}}else if(del)state.orders=state.orders.filter(x=>x.id!==del);save();render()};
 let installPrompt;$("install").hidden=true;window.addEventListener("beforeinstallprompt",e=>{e.preventDefault();installPrompt=e;$("install").hidden=false});$("install").onclick=async()=>{if(installPrompt){installPrompt.prompt();await installPrompt.userChoice;installPrompt=null;$("install").hidden=true}};
-if("serviceWorker"in navigator)window.addEventListener("load",()=>navigator.serviceWorker.register("/sw.js").catch(()=>{}));
+if("serviceWorker"in navigator)window.addEventListener("load",()=>navigator.serviceWorker.register("./sw.js").catch(()=>{}));
 render();
 // Supabase authentication foundation. The publishable key is intended for browser use; RLS remains the authorization boundary.
 const HEARTH_SUPABASE_URL = "https://wvxgjkwqrjqbzdrojqoa.supabase.co";
@@ -55,7 +55,7 @@ const HEARTH_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_lcJk3K_rlrHl5aA4qYR6GA_v
   };
   signInBtn.addEventListener("click",async()=>{
     signInBtn.disabled=true;signInBtn.textContent="Opening Google…";
-    const {error}=await client.auth.signInWithOAuth({provider:"google",options:{redirectTo:window.location.origin}});
+    const {error}=await client.auth.signInWithOAuth({provider:"google",options:{redirectTo:window.location.href}});
     if(error){toast("Google sign-in is not configured yet");messageEl.textContent=error.message;signInBtn.disabled=false;signInBtn.textContent="Continue with Google";}
   });
   householdForm.addEventListener("submit",async e=>{
