@@ -37,6 +37,11 @@ const HEARTH_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_lcJk3K_rlrHl5aA4qYR6GA_v
   if(!window.supabase?.createClient){messageEl.textContent="Sign-in could not load. Check your internet connection and refresh.";return;}
   const client=window.supabase.createClient(HEARTH_SUPABASE_URL,HEARTH_SUPABASE_PUBLISHABLE_KEY);
   window.hearthSupabase=client;
+  // Register before any async household lookups so the OAuth callback session (including
+  // Google provider tokens) is captured as soon as Supabase restores it after redirect.
+  client.auth.onAuthStateChange((_event,nextSession)=>{
+    setTimeout(()=>setSignedIn(nextSession),0);
+  });
   const setSignedIn=async session=>{
     const user=session?.user;
     statusEl.textContent=user?"Signed in":"Not connected";
@@ -136,5 +141,4 @@ const HEARTH_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_lcJk3K_rlrHl5aA4qYR6GA_v
   if(connectSwiggyBtn){connectSwiggyBtn.addEventListener("click",async()=>{if(!activeHouseholdId){toast("Create a household first");return;}connectSwiggyBtn.disabled=true;connectSwiggyBtn.textContent="Starting secure connection…";try{const {data,error}=await client.functions.invoke("swiggy-oauth-start",{body:{household_id:activeHouseholdId}});if(error||!data?.authorization_url)throw new Error(data?.error||error?.message||"Could not start Swiggy authorization");window.location.assign(data.authorization_url);}catch(err){messageEl.textContent="Swiggy connection could not start: "+(err.message||"Please try again later.");connectSwiggyBtn.disabled=false;connectSwiggyBtn.textContent="Connect Swiggy Instamart";}});}
   const params=new URLSearchParams(window.location.search);if(params.get("swiggy")==="connected"){toast("Swiggy account connected");history.replaceState({},document.title,window.location.pathname);}else if(params.get("swiggy")==="denied"){toast("Swiggy authorization was cancelled");history.replaceState({},document.title,window.location.pathname);}
   const {data:{session}}=await client.auth.getSession();await setSignedIn(session);
-  client.auth.onAuthStateChange((_event,nextSession)=>{setTimeout(()=>setSignedIn(nextSession),0);});
 })();
