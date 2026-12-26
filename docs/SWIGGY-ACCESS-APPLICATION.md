@@ -3,7 +3,7 @@
 Status: preparation draft; not submitted.
 
 ## Applicant
-- Track: Individual developer (confirm before submission).
+- Track: Individual developer building an independent project.
 - Project: Hearth — open-source, mobile-first household inventory PWA.
 - Source repository: private; share source only through a Swiggy-approved private channel or temporary collaborator access if requested.
 - App preview: https://archik2025.github.io/hearth-household-assistant/
@@ -44,7 +44,7 @@ This URI is proposed only. It must be deployed, tested, and allowlisted by Swigg
 ## Infrastructure details still to confirm
 - Static egress IP / gateway IP: not yet established. Confirm whether Swiggy requires this for the selected developer track; do not claim a fixed IP until verified with the chosen hosting plan.
 - Production domain: currently using the GitHub Pages preview; custom domain not selected.
-- Security contact: awaiting applicant confirmation.
+- Security contact: abhiroop7@gmail.com (provided by applicant).
 - Applicant track and legal name/entity: awaiting applicant confirmation.
 - Expected traffic: early private testing; initial estimate to be supplied by applicant.
 - Swiggy staging and production access: not yet granted.
@@ -57,7 +57,7 @@ This URI is proposed only. It must be deployed, tested, and allowlisted by Swigg
 - Publish a privacy notice and data-retention/deletion policy before inviting other households.
 
 ## Applicant decisions required before submission
-1. Confirm individual-developer vs company/startup track.
-2. Confirm the security contact email to share with Swiggy.
-3. App preview may be shared; source repository remains private unless Swiggy explicitly requests access through an approved private channel.
-4. Agree to review Swiggy's current Builders Club terms before submission.
+1. Applicant confirmed as an individual developer.
+2. Security contact confirmed as abhiroop7@gmail.com.
+3. App preview may be shared; do not share source code publicly. Source repository visibility and access method must be resolved before submission.
+4. Applicant must review Swiggy's current Builders Club terms before submission.
