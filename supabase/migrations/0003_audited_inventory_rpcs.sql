@@ -82,6 +82,9 @@ begin
   if v_key is null then raise exception 'Idempotency key is required'; end if;
 
   if exists(select 1 from public.stock_events where household_id=v_batch.household_id and idempotency_key=v_key) then
+    if not exists(select 1 from public.stock_events where household_id=v_batch.household_id and idempotency_key=v_key and inventory_batch_id=p_batch_id and event_type='consumed') then
+      raise exception 'Idempotency key was already used for a different stock event';
+    end if;
     select coalesce(sum(quantity_delta),0) into v_available
     from public.stock_events where inventory_batch_id=p_batch_id;
     return v_available;
@@ -108,3 +111,8 @@ revoke all on function public.add_manual_inventory(uuid,text,numeric,text,text,d
 revoke all on function public.consume_inventory_batch(uuid,numeric,text,text) from public;
 grant execute on function public.add_manual_inventory(uuid,text,numeric,text,text,date,text) to authenticated;
 grant execute on function public.consume_inventory_batch(uuid,numeric,text,text) to authenticated;
+
+revoke all on function public.is_household_member(uuid) from public;
+revoke all on function public.is_household_admin(uuid) from public;
+grant execute on function public.is_household_member(uuid) to authenticated;
+grant execute on function public.is_household_admin(uuid) to authenticated;
