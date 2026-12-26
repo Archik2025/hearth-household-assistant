@@ -34,6 +34,7 @@ const HEARTH_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_lcJk3K_rlrHl5aA4qYR6GA_v
 (async function initHearthAuth(){
   const statusEl=$("authStatus"), messageEl=$("authMessage"), signInBtn=$("googleSignIn");
   const signedArea=$("signedInArea"), signedUser=$("signedInUser"), householdForm=$("householdForm");
+  const connectSwiggyBtn=$("connectSwiggy"); let activeHouseholdId=null;
   if(!window.supabase?.createClient){messageEl.textContent="Sign-in could not load. Check your internet connection and refresh.";return;}
   const client=window.supabase.createClient(HEARTH_SUPABASE_URL,HEARTH_SUPABASE_PUBLISHABLE_KEY);
   window.hearthSupabase=client;
@@ -49,7 +50,7 @@ const HEARTH_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_lcJk3K_rlrHl5aA4qYR6GA_v
       if(members?.length){
         const ids=members.map(x=>x.household_id);
         const {data:homes}=await client.from("households").select("id,name").in("id",ids);
-        if(homes?.length){messageEl.textContent="Your household is "+homes[0].name+". Household membership is ready; pantry cloud sync is the next step."; $("householdLabel").textContent=homes[0].name; $("householdForm").hidden=true;}
+        if(homes?.length){activeHouseholdId=homes[0].id;messageEl.textContent="Your household is "+homes[0].name+". Household membership is ready."; $("householdLabel").textContent=homes[0].name; $("householdForm").hidden=true; if(connectSwiggyBtn)connectSwiggyBtn.disabled=false;}
       }
     }
   };
@@ -62,9 +63,11 @@ const HEARTH_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_lcJk3K_rlrHl5aA4qYR6GA_v
     e.preventDefault();const name=$("householdName").value.trim();if(!name)return;
     const {data,error}=await client.rpc("create_household",{household_name:name});
     if(error){messageEl.textContent="Could not create household: "+error.message;return;}
-    $("householdName").value="";const {data:home}=await client.from("households").select("id,name").eq("id",data).single();if(home){$("householdLabel").textContent=home.name;householdForm.hidden=true;messageEl.textContent="Your household is ready. Next we will connect Instamart and enable shared pantry sync.";}toast("Household created");
+    $("householdName").value="";const {data:home}=await client.from("households").select("id,name").eq("id",data).single();if(home){activeHouseholdId=home.id;$("householdLabel").textContent=home.name;householdForm.hidden=true;messageEl.textContent="Your household is ready. You can connect Swiggy Instamart once provider access is approved."; if(connectSwiggyBtn)connectSwiggyBtn.disabled=false;}toast("Household created");
   });
   $("signOut").addEventListener("click",async()=>{const {error}=await client.auth.signOut();if(error)toast("Could not sign out");});
+  if(connectSwiggyBtn){connectSwiggyBtn.addEventListener("click",async()=>{if(!activeHouseholdId){toast("Create a household first");return;}connectSwiggyBtn.disabled=true;connectSwiggyBtn.textContent="Starting secure connection…";try{const {data,error}=await client.functions.invoke("swiggy-oauth-start",{body:{household_id:activeHouseholdId}});if(error||!data?.authorization_url)throw new Error(data?.error||error?.message||"Could not start Swiggy authorization");window.location.assign(data.authorization_url);}catch(err){messageEl.textContent="Swiggy connection could not start: "+(err.message||"Please try again later.");connectSwiggyBtn.disabled=false;connectSwiggyBtn.textContent="Connect Swiggy Instamart";}});}
+  const params=new URLSearchParams(window.location.search);if(params.get("swiggy")==="connected"){toast("Swiggy account connected");history.replaceState({},document.title,window.location.pathname);}else if(params.get("swiggy")==="denied"){toast("Swiggy authorization was cancelled");history.replaceState({},document.title,window.location.pathname);}
   const {data:{session}}=await client.auth.getSession();await setSignedIn(session);
   client.auth.onAuthStateChange((_event,nextSession)=>{setTimeout(()=>setSignedIn(nextSession),0);});
 })();
