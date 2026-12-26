@@ -11,7 +11,7 @@ test("normalizes a delivered Instamart order and creates stable source keys", ()
   assert.equal(order.status,"delivered");
   assert.equal(order.lines[0].deliveredQuantity,2);
   assert.equal(order.lines[0].confidence,"confirmed");
-  assert.equal(order.lines[0].idempotencyKey,"swiggy_instamart:acct-1:im-1:sku-1");
+  assert.equal(order.lines[0].idempotencyKey,"swiggy_instamart:acct-1:IM-1:sku-1");
 });
 
 test("partial Instamart orders require line-level review instead of assuming ordered quantity was delivered", () => {
