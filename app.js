@@ -28,3 +28,43 @@ $("orders").onclick=e=>{const accept=Number(e.target.dataset.accept),del=Number(
 let installPrompt;$("install").hidden=true;window.addEventListener("beforeinstallprompt",e=>{e.preventDefault();installPrompt=e;$("install").hidden=false});$("install").onclick=async()=>{if(installPrompt){installPrompt.prompt();await installPrompt.userChoice;installPrompt=null;$("install").hidden=true}};
 if("serviceWorker"in navigator)window.addEventListener("load",()=>navigator.serviceWorker.register("/sw.js").catch(()=>{}));
 render();
+// Supabase authentication foundation. The publishable key is intended for browser use; RLS remains the authorization boundary.
+const HEARTH_SUPABASE_URL = "https://wvxgjkwqrjqbzdrojqoa.supabase.co";
+const HEARTH_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_lcJk3K_rlrHl5aA4qYR6GA_vcKcKgco";
+(async function initHearthAuth(){
+  const statusEl=$("authStatus"), messageEl=$("authMessage"), signInBtn=$("googleSignIn");
+  const signedArea=$("signedInArea"), signedUser=$("signedInUser"), householdForm=$("householdForm");
+  if(!window.supabase?.createClient){messageEl.textContent="Sign-in could not load. Check your internet connection and refresh.";return;}
+  const client=window.supabase.createClient(HEARTH_SUPABASE_URL,HEARTH_SUPABASE_PUBLISHABLE_KEY);
+  window.hearthSupabase=client;
+  const setSignedIn=async session=>{
+    const user=session?.user;
+    statusEl.textContent=user?"Signed in":"Not connected";
+    messageEl.textContent=user?"Your Google account is connected. Create a household to begin sharing inventory.":"Sign in with Google to start setting up shared household inventory.";
+    signInBtn.hidden=!!user; signedArea.hidden=!user;
+    if(user){
+      signedUser.textContent="Signed in as "+(user.email||user.user_metadata?.full_name||"Google account");
+      const {data:members,error}=await client.from("household_members").select("household_id,role").eq("user_id",user.id);
+      if(error){messageEl.textContent="Signed in, but household lookup failed. Please refresh or try again.";return;}
+      if(members?.length){
+        const ids=members.map(x=>x.household_id);
+        const {data:homes}=await client.from("households").select("id,name").in("id",ids);
+        if(homes?.length)messageEl.textContent="Your shared household(s): "+homes.map(x=>x.name).join(", ")+". Cloud household access is ready.";
+      }
+    }
+  };
+  signInBtn.addEventListener("click",async()=>{
+    signInBtn.disabled=true;signInBtn.textContent="Opening Google…";
+    const {error}=await client.auth.signInWithOAuth({provider:"google",options:{redirectTo:window.location.origin}});
+    if(error){toast("Google sign-in is not configured yet");messageEl.textContent=error.message;signInBtn.disabled=false;signInBtn.textContent="Continue with Google";}
+  });
+  householdForm.addEventListener("submit",async e=>{
+    e.preventDefault();const name=$("householdName").value.trim();if(!name)return;
+    const {data,error}=await client.rpc("create_household",{household_name:name});
+    if(error){messageEl.textContent="Could not create household: "+error.message;return;}
+    $("householdName").value="";messageEl.textContent="Household created successfully. Household ID: "+data+". Member invitations will be added next.";toast("Household created");
+  });
+  $("signOut").addEventListener("click",async()=>{const {error}=await client.auth.signOut();if(error)toast("Could not sign out");});
+  const {data:{session}}=await client.auth.getSession();await setSignedIn(session);
+  client.auth.onAuthStateChange((_event,nextSession)=>{setTimeout(()=>setSignedIn(nextSession),0);});
+})();
