@@ -26,6 +26,8 @@ node --test src/connectors/swiggy-mcp.test.mjs
 ## Authentication and multi-user production
 Swiggy uses OAuth 2.1 with PKCE and Dynamic Client Registration. A multi-tenant platform serving end users should follow the delegated-auth / enterprise onboarding path. Swiggy requires exact-match HTTPS redirect URI allowlisting and reviews platform use cases. Production access is invite/review based; staging access follows redirect allowlisting.
 
+Read-only order history is documented: Instamart exposes `get_orders` for the last 15 days, with a cursor for older pages in that window; Food exposes `get_food_orders` (up to 15 recent orders). This gives Hearth a direct Phase 1 history-import path for Swiggy, subject to user authorization and access approval.
+
 Before production:
 1. Choose and deploy a stable HTTPS OAuth callback.
 2. Apply for the correct platform/delegated-auth onboarding with Swiggy.
@@ -33,8 +35,8 @@ Before production:
 4. Complete per-user authorization; do not collect Swiggy passwords or OTPs.
 5. Store tokens encrypted server-side and support revocation.
 6. Discover tools for the authorized account at runtime.
-7. Verify whether the available tools expose order history or only cart/checkout/tracking. Do not assume history import exists.
+7. Import through the documented read-only `get_orders` and `get_food_orders` tools; verify live account response shapes before enabling sync.
 8. Test only with staging/approved accounts, and require explicit user confirmation before any cart/checkout/order action.
 
 ## Important product boundary
-Hearth's immediate goal is importing purchase/delivery history. Swiggy's MCP is documented primarily as commerce tooling and tracking; the live tool catalogue must be inspected to establish whether it exposes the user's historical order line items. If it does not, authorized Gmail receipt ingestion remains the fallback.
+Instamart `get_orders` returns recent order items and quantities for the last 15 days. Food `get_food_orders` returns restaurant-order summaries and remains a meal/spending source, never pantry stock. The documented Instamart history response does not expose delivered quantity per line for partial orders; route those orders to review. Gmail ingestion remains useful for longer history and merchants without an authorized MCP.
