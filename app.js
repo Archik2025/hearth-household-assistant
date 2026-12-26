@@ -1,0 +1,30 @@
+const KEY="hearth-local-v2";
+const $=id=>document.getElementById(id);
+const today=()=>new Date().toISOString().slice(0,10);
+const plusDays=n=>{const d=new Date();d.setDate(d.getDate()+n);return d.toISOString().slice(0,10)};
+const seed={items:[{id:1,name:"Milk",qty:1,unit:"litre",category:"Dairy",expiry:plusDays(2),location:"Fridge"},{id:2,name:"Tomatoes",qty:6,unit:"piece",category:"Produce",expiry:plusDays(3),location:"Fridge"},{id:3,name:"Toor dal",qty:1,unit:"kg",category:"Pantry",expiry:plusDays(180),location:"Pantry shelf"}],shopping:[{id:11,name:"Coriander",done:false},{id:12,name:"Dish soap",done:false}],orders:[]};
+let state;try{state=JSON.parse(localStorage.getItem(KEY))||structuredClone(seed)}catch{state=structuredClone(seed)}
+const save=()=>localStorage.setItem(KEY,JSON.stringify(state));
+const safe=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const toast=m=>{const t=$("toast");t.textContent=m;t.classList.add("show");setTimeout(()=>t.classList.remove("show"),1900)};
+const icons={Produce:"🥬",Dairy:"🥛",Pantry:"🥫",Frozen:"🧊",Household:"🧼",Other:"📦"};
+function render(){
+ const items=state.items; $("stockCount").textContent=items.length;
+ $("expiryCount").textContent=items.filter(x=>x.expiry&&x.expiry>=today()&&x.expiry<=plusDays(7)).length;
+ const q=$("search").value.toLowerCase(),cat=$("categoryFilter").value;
+ const shown=items.filter(x=>(!q||x.name.toLowerCase().includes(q))&&(!cat||x.category===cat));
+ $("inventory").innerHTML=shown.length?shown.map(x=>`<article class="item"><div class="item-icon">${icons[x.category]||"📦"}</div><div class="item-main"><b>${safe(x.name)}</b><small>${safe(x.category)} · ${safe(x.location||"Location not set")}${x.expiry?" · Expires "+safe(x.expiry):" · Expiry unknown"}</small></div><span class="qty">${x.qty} ${safe(x.unit)}</span><button class="mini" data-remove="${x.id}" aria-label="Remove ${safe(x.name)}">×</button></article>`).join(""):'<div class="muted small">No items found. Add your first item above.</div>';
+ $("shopping").innerHTML=state.shopping.map(x=>`<li class="${x.done?"done":""}"><input type="checkbox" data-check="${x.id}" ${x.done?"checked":""}><span>${safe(x.name)}</span><button class="mini" data-del-shopping="${x.id}">Remove</button></li>`).join("")||'<li class="muted">Your shopping list is empty.</li>';
+ $("orders").innerHTML=state.orders.map(x=>`<article class="item"><div class="item-icon">${x.kind==="restaurant"?"🍽️":"🛒"}</div><div class="item-main"><b>${safe(x.name)}</b><small>${safe(x.statusLabel)} · ${safe(x.kind==="restaurant"?"Meal — not pantry stock":"Grocery review")}</small></div>${x.kind==="grocery"&&x.status==="delivered"?'<button class="mini" data-accept="'+x.id+'">Add stock</button>':""}<button class="mini" data-del-order="${x.id}">×</button></article>`).join("")||'<div class="muted small">No imported orders to review yet.</div>';
+}
+$("addOpen").onclick=()=>$("itemDialog").showModal();$("closeDialog").onclick=()=>$("itemDialog").close();
+$("itemForm").onsubmit=e=>{e.preventDefault();state.items.push({id:Date.now(),name:$("itemName").value.trim(),qty:Number($("itemQty").value),unit:$("itemUnit").value.trim(),category:$("itemCategory").value,expiry:$("itemExpiry").value,location:$("itemLocation").value.trim()});save();render();e.target.reset();$("itemDialog").close();toast("Inventory updated")};
+$("search").oninput=render;$("categoryFilter").onchange=render;
+$("inventory").onclick=e=>{const id=Number(e.target.dataset.remove);if(id){state.items=state.items.filter(x=>x.id!==id);save();render();toast("Item removed")}};
+$("shoppingForm").onsubmit=e=>{e.preventDefault();state.shopping.push({id:Date.now(),name:$("shoppingName").value.trim(),done:false});$("shoppingName").value="";save();render()};
+$("shopping").onclick=e=>{const c=e.target.dataset.check,d=e.target.dataset.delShopping;if(c){const x=state.shopping.find(x=>x.id===Number(c));if(x)x.done=e.target.checked}else if(d)state.shopping=state.shopping.filter(x=>x.id!==Number(d));save();render()};
+$("orderForm").onsubmit=e=>{e.preventDefault();const kind=$("orderKind").value,status=$("orderStatus").value;const labels={delivered:"Delivered",partial:"Partially delivered",pending:"Not delivered",cancelled:"Cancelled"};state.orders.unshift({id:Date.now(),name:$("orderName").value.trim(),qty:Number($("orderQty").value),unit:$("orderUnit").value.trim(),kind,status,statusLabel:labels[status]});save();e.target.reset();render();toast("Order added to review")};
+$("orders").onclick=e=>{const accept=Number(e.target.dataset.accept),del=Number(e.target.dataset.delOrder);if(accept){const o=state.orders.find(x=>x.id===accept);if(o){state.items.push({id:Date.now(),name:o.name,qty:o.qty,unit:o.unit,category:"Other",expiry:"",location:"",source:"order-review"});state.orders=state.orders.filter(x=>x.id!==accept);toast("Delivered quantity added to stock")}}else if(del)state.orders=state.orders.filter(x=>x.id!==del);save();render()};
+let installPrompt;$("install").hidden=true;window.addEventListener("beforeinstallprompt",e=>{e.preventDefault();installPrompt=e;$("install").hidden=false});$("install").onclick=async()=>{if(installPrompt){installPrompt.prompt();await installPrompt.userChoice;installPrompt=null;$("install").hidden=true}};
+if("serviceWorker"in navigator)window.addEventListener("load",()=>navigator.serviceWorker.register("/sw.js").catch(()=>{}));
+render();
