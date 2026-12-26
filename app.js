@@ -39,8 +39,8 @@ const HEARTH_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_lcJk3K_rlrHl5aA4qYR6GA_v
   window.hearthSupabase=client;
   // Register before any async household lookups so the OAuth callback session (including
   // Google provider tokens) is captured as soon as Supabase restores it after redirect.
-  client.auth.onAuthStateChange((_event,nextSession)=>{
-    setTimeout(()=>setSignedIn(nextSession),0);
+  client.auth.onAuthStateChange((event,nextSession)=>{
+    if(event!=="INITIAL_SESSION")setTimeout(()=>setSignedIn(nextSession),0);
   });
   const setSignedIn=async session=>{
     const user=session?.user;
