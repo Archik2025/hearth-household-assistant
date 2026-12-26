@@ -21,5 +21,5 @@
 <dialog id="itemDialog"><form id="itemForm"><div class="dialog-head"><h2>Add an item</h2><button type="button" id="closeDialog" class="close">×</button></div><label>Item name<input id="itemName" required maxlength="80" placeholder="e.g. Tomatoes"></label><div class="two"><label>Quantity<input id="itemQty" type="number" min="0.001" step="0.001" required value="1"></label><label>Unit<input id="itemUnit" required value="piece"></label></div><div class="two"><label>Category<select id="itemCategory"><option>Produce</option><option>Dairy</option><option>Pantry</option><option>Frozen</option><option>Household</option><option>Other</option></select></label><label>Expiry date<input id="itemExpiry" type="date"></label></div><label>Storage location<input id="itemLocation" maxlength="60" placeholder="Fridge, pantry shelf…"></label><button class="primary">Save item</button></form></dialog>
 <nav><a href="#inventorySection" class="active">⌂<small>Home</small></a><a href="#inventorySection">▦<small>Pantry</small></a><a href="#shoppingSection">☷<small>Shopping</small></a><a href="#connections">↻<small>Connect</small></a></nav>
 <div id="toast" role="status" aria-live="polite"></div>
-</div><script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script><script src="./app.js"></script>
+</div><script src="./app.js"></script>
 </body></html>
