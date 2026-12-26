@@ -46,11 +46,31 @@ const HEARTH_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_lcJk3K_rlrHl5aA4qYR6GA_v
       signedUser.textContent="Signed in as "+(user.email||user.user_metadata?.full_name||"Google account");
       const {data:members,error}=await client.from("household_members").select("household_id,role").eq("user_id",user.id);
       if(error){messageEl.textContent="Signed in, but household lookup failed. Please refresh or try again.";return;}
+      let homes=[];
       if(members?.length){
         const ids=members.map(x=>x.household_id);
-        const {data:homes}=await client.from("households").select("id,name").in("id",ids);
-        if(homes?.length){activeHouseholdId=homes[0].id;messageEl.textContent="Your household is "+homes[0].name+". Household membership is ready."; $("householdLabel").textContent=homes[0].name; $("householdForm").hidden=true; if(connectSwiggyBtn)connectSwiggyBtn.disabled=false;}
+        const {data}=await client.from("households").select("id,name").in("id",ids);
+        homes=data||[];
       }
+      if(!homes.length){
+        const {data:newHomeId,error:createError}=await client.rpc("create_household",{household_name:"My Home"});
+        if(createError){
+          messageEl.textContent="You're signed in, but Hearth couldn't create My Home automatically. You can retry or create it below.";
+          householdForm.hidden=false;
+          return;
+        }
+        const {data:newHome,error:homeError}=await client.from("households").select("id,name").eq("id",newHomeId).single();
+        if(homeError||!newHome){
+          messageEl.textContent="Your home was created, but Hearth couldn't load it. Please refresh.";
+          return;
+        }
+        homes=[newHome];
+      }
+      activeHouseholdId=homes[0].id;
+      messageEl.textContent="Welcome home. Your household is ready.";
+      $("householdLabel").textContent=homes[0].name;
+      householdForm.hidden=true;
+      if(connectSwiggyBtn)connectSwiggyBtn.disabled=false;
     }
   };
   signInBtn.addEventListener("click",async()=>{
