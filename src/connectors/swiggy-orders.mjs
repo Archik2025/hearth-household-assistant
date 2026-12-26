@@ -24,7 +24,7 @@ export function normalizeInstamartHistory(result, connectedAccountId) {
         productName: String(item.name || "Unknown item"),
         orderedQuantity: Number.isFinite(orderedQuantity) && orderedQuantity > 0 ? orderedQuantity : 0,
         deliveredQuantity: fullyDelivered ? orderedQuantity : null,
-        unit: "unit",
+        unit: "item",
         status: fullyDelivered ? "delivered" : status === "partially_delivered" ? "needs_review" : status,
         confidence: fullyDelivered ? "confirmed" : "needs_review",
         idempotencyKey: makeOrderIdempotencyKey({
