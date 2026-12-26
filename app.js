@@ -33,7 +33,7 @@ const HEARTH_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_lcJk3K_rlrHl5aA4qYR6GA_v
 (async function initHearthAuth(){
   const statusEl=$("authStatus"), messageEl=$("authMessage"), signInBtn=$("googleSignIn");
   const signedArea=$("signedInArea"), signedUser=$("signedInUser"), householdForm=$("householdForm");
-  const connectSwiggyBtn=$("connectSwiggy"); const connectGmailBtn=$("connectGmail"); let activeHouseholdId=null; let gmailConnectHandled=false;
+  const connectSwiggyBtn=$("connectSwiggy"); const connectGmailBtn=$("connectGmail"); const scanGmailBtn=$("scanGmail"); const gmailOrdersEl=$("gmailOrders"); const gmailImportStatus=$("gmailImportStatus"); let activeHouseholdId=null; let gmailConnectHandled=false;
   if(!window.supabase?.createClient){messageEl.textContent="Sign-in could not load. Check your internet connection and refresh.";return;}
   const client=window.supabase.createClient(HEARTH_SUPABASE_URL,HEARTH_SUPABASE_PUBLISHABLE_KEY);
   window.hearthSupabase=client;
@@ -76,7 +76,7 @@ const HEARTH_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_lcJk3K_rlrHl5aA4qYR6GA_v
       $("householdLabel").textContent=homes[0].name;
       householdForm.hidden=true;
       if(connectSwiggyBtn)connectSwiggyBtn.disabled=false;
-      if(connectGmailBtn){const {data:gmailAccount}=await client.from("connected_accounts").select("account_label,status").eq("household_id",activeHouseholdId).eq("user_id",user.id).eq("provider","gmail").maybeSingle();if(gmailAccount?.status==="connected"){connectGmailBtn.textContent="Gmail connected";connectGmailBtn.disabled=true;}else{connectGmailBtn.textContent="Connect Gmail";connectGmailBtn.disabled=false;}}
+      if(connectGmailBtn){const {data:gmailAccount}=await client.from("connected_accounts").select("account_label,status").eq("household_id",activeHouseholdId).eq("user_id",user.id).eq("provider","gmail").maybeSingle();if(gmailAccount?.status==="connected"){connectGmailBtn.textContent="Gmail connected";connectGmailBtn.disabled=true;if(scanGmailBtn)scanGmailBtn.disabled=false;await loadImportedGmailOrders();}else{connectGmailBtn.textContent="Connect Gmail";connectGmailBtn.disabled=false;if(scanGmailBtn)scanGmailBtn.disabled=true;}}
       await finishGmailConnection(session);
     }
   };
@@ -107,6 +107,27 @@ const HEARTH_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_lcJk3K_rlrHl5aA4qYR6GA_v
     }finally{
       sessionStorage.removeItem("hearth_gmail_connect_pending");
     }
+  }
+  async function loadImportedGmailOrders(){
+    if(!activeHouseholdId||!gmailOrdersEl)return;
+    const {data,error}=await client.from("imported_orders").select("id,order_type,status,ordered_at,provider_order_id,order_lines(product_name,ordered_quantity,unit,line_status)").eq("household_id",activeHouseholdId).eq("provider","gmail").order("ordered_at",{ascending:false}).limit(100);
+    if(error){gmailImportStatus.textContent="Could not load imported Gmail orders: "+error.message;return;}
+    if(!data?.length){gmailOrdersEl.innerHTML="";gmailImportStatus.textContent="No matching Swiggy emails imported yet. Tap Scan Gmail orders to search your mailbox.";return;}
+    gmailOrdersEl.innerHTML=data.map(o=>'<article class="item"><div class="item-icon">'+(o.order_type==="grocery"?"🛒":"🍽️")+'</div><div class="item-main"><b>'+(o.order_type==="grocery"?"Swiggy Instamart grocery":"Swiggy restaurant order")+'</b><small>'+safe(o.status.replaceAll("_"," "))+' · '+(o.ordered_at?new Date(o.ordered_at).toLocaleDateString():"Date unknown")+' · '+(o.order_lines?.length||0)+' item lines</small><small>'+(o.order_lines||[]).map(x=>safe(x.product_name)+" · "+x.ordered_quantity+" "+safe(x.unit||"")).join("; ")+'</small></div></article>').join("");
+    gmailImportStatus.textContent=data.length+" Gmail order email(s) found. Check details before adding delivered groceries to stock.";
+  }
+  if(scanGmailBtn){
+    scanGmailBtn.addEventListener("click",async()=>{
+      if(!activeHouseholdId)return;
+      scanGmailBtn.disabled=true;scanGmailBtn.textContent="Scanning mailbox…";gmailImportStatus.textContent="Searching Gmail for Swiggy and Instamart emails. This may take a little while.";
+      try{
+        const {data,error}=await client.functions.invoke("gmail-import",{body:{household_id:activeHouseholdId}});
+        if(error||!data?.ok)throw new Error(data?.detail||data?.error||error?.message||"Gmail scan failed");
+        gmailImportStatus.textContent="Scan complete: "+data.scanned+" messages checked, "+data.imported+" new orders imported, "+data.duplicates+" duplicates skipped, "+data.skipped+" skipped.";
+        await loadImportedGmailOrders();toast("Gmail scan complete");
+      }catch(err){gmailImportStatus.textContent="Gmail scan failed: "+(err.message||"Please reconnect Gmail and try again.");}
+      finally{scanGmailBtn.disabled=false;scanGmailBtn.textContent="Scan Gmail orders";}
+    });
   }
   if(connectGmailBtn){
     connectGmailBtn.addEventListener("click",async()=>{
