@@ -38,13 +38,25 @@ const HEARTH_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_lcJk3K_rlrHl5aA4qYR6GA_v
     messageEl.textContent="Loading secure sign-in…";
     signInBtn.disabled=true;
     try {
-      await new Promise((resolve,reject)=>{
-        const script=document.createElement("script");
-        script.src="https://unpkg.com/@supabase/supabase-js@2/dist/umd/supabase.js";
-        script.onload=resolve;
-        script.onerror=()=>reject(new Error("Could not load the sign-in library from either CDN."));
-        document.head.appendChild(script);
-      });
+      const cdnUrls=[
+        "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2",
+        "https://unpkg.com/@supabase/supabase-js@2/dist/umd/supabase.js"
+      ];
+      let loaded=false;
+      for(const src of cdnUrls){
+        try{
+          await new Promise((resolve,reject)=>{
+            const script=document.createElement("script");
+            const timeout=setTimeout(()=>{script.remove();reject(new Error("CDN load timed out"));},10000);
+            script.src=src;
+            script.onload=()=>{clearTimeout(timeout);resolve();};
+            script.onerror=()=>{clearTimeout(timeout);reject(new Error("CDN load failed"));};
+            document.head.appendChild(script);
+          });
+          if(window.supabase?.createClient){loaded=true;break;}
+        }catch(_){}
+      }
+      if(!loaded) throw new Error("Could not load the sign-in library from either CDN.");
     } catch(loadError) {
       messageEl.textContent="Secure sign-in could not load. Please check your connection and refresh.";
       signInBtn.disabled=false;
