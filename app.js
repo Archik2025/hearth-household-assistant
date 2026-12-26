@@ -34,7 +34,30 @@ const HEARTH_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_lcJk3K_rlrHl5aA4qYR6GA_v
   const statusEl=$("authStatus"), messageEl=$("authMessage"), signInBtn=$("googleSignIn");
   const signedArea=$("signedInArea"), signedUser=$("signedInUser"), householdForm=$("householdForm");
   const connectSwiggyBtn=$("connectSwiggy"); let activeHouseholdId=null;
-  if(!window.supabase?.createClient){messageEl.textContent="Sign-in could not load. Check your internet connection and refresh.";return;}
+  if(!window.supabase?.createClient){
+    messageEl.textContent="Loading secure sign-in…";
+    signInBtn.disabled=true;
+    try {
+      await new Promise((resolve,reject)=>{
+        const script=document.createElement("script");
+        script.src="https://unpkg.com/@supabase/supabase-js@2/dist/umd/supabase.js";
+        script.onload=resolve;
+        script.onerror=()=>reject(new Error("Could not load the sign-in library from either CDN."));
+        document.head.appendChild(script);
+      });
+    } catch(loadError) {
+      messageEl.textContent="Secure sign-in could not load. Please check your connection and refresh.";
+      signInBtn.disabled=false;
+      signInBtn.onclick=()=>{messageEl.textContent="The sign-in library is unavailable. Check whether your network blocks jsdelivr.net and unpkg.com, then refresh.";};
+      return;
+    }
+  }
+  if(!window.supabase?.createClient){
+    messageEl.textContent="Secure sign-in did not initialize. Please refresh and try again.";
+    signInBtn.disabled=false;
+    return;
+  }
+  signInBtn.disabled=false;
   const client=window.supabase.createClient(HEARTH_SUPABASE_URL,HEARTH_SUPABASE_PUBLISHABLE_KEY);
   window.hearthSupabase=client;
   const setSignedIn=async session=>{
@@ -55,8 +78,17 @@ const HEARTH_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_lcJk3K_rlrHl5aA4qYR6GA_v
   };
   signInBtn.addEventListener("click",async()=>{
     signInBtn.disabled=true;signInBtn.textContent="Opening Google…";
-    const {error}=await client.auth.signInWithOAuth({provider:"google",options:{redirectTo:window.location.href}});
-    if(error){toast("Google sign-in is not configured yet");messageEl.textContent=error.message;signInBtn.disabled=false;signInBtn.textContent="Continue with Google";}
+    messageEl.textContent="Connecting securely to Google…";
+    try {
+      const {data,error}=await client.auth.signInWithOAuth({provider:"google",options:{redirectTo:window.location.href}});
+      if(error) throw error;
+      if(data?.url) window.location.assign(data.url);
+      else throw new Error("Supabase did not return a Google authorization URL.");
+    } catch(error) {
+      toast("Google sign-in could not start");
+      messageEl.textContent="Sign-in error: "+(error.message||"Please try again.");
+      signInBtn.disabled=false;signInBtn.textContent="Continue with Google";
+    }
   });
   householdForm.addEventListener("submit",async e=>{
     e.preventDefault();const name=$("householdName").value.trim();if(!name)return;
