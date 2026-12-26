@@ -33,7 +33,7 @@ const HEARTH_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_lcJk3K_rlrHl5aA4qYR6GA_v
 (async function initHearthAuth(){
   const statusEl=$("authStatus"), messageEl=$("authMessage"), signInBtn=$("googleSignIn");
   const signedArea=$("signedInArea"), signedUser=$("signedInUser"), householdForm=$("householdForm");
-  const connectSwiggyBtn=$("connectSwiggy"); let activeHouseholdId=null;
+  const connectSwiggyBtn=$("connectSwiggy"); const connectGmailBtn=$("connectGmail"); let activeHouseholdId=null; let gmailConnectHandled=false;
   if(!window.supabase?.createClient){messageEl.textContent="Sign-in could not load. Check your internet connection and refresh.";return;}
   const client=window.supabase.createClient(HEARTH_SUPABASE_URL,HEARTH_SUPABASE_PUBLISHABLE_KEY);
   window.hearthSupabase=client;
@@ -71,8 +71,55 @@ const HEARTH_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_lcJk3K_rlrHl5aA4qYR6GA_v
       $("householdLabel").textContent=homes[0].name;
       householdForm.hidden=true;
       if(connectSwiggyBtn)connectSwiggyBtn.disabled=false;
+      if(connectGmailBtn){const {data:gmailAccount}=await client.from("connected_accounts").select("account_label,status").eq("household_id",activeHouseholdId).eq("user_id",user.id).eq("provider","gmail").maybeSingle();if(gmailAccount?.status==="connected"){connectGmailBtn.textContent="Gmail connected";connectGmailBtn.disabled=true;}else{connectGmailBtn.textContent="Connect Gmail";connectGmailBtn.disabled=false;}}
+      await finishGmailConnection(session);
     }
   };
+  async function finishGmailConnection(session){
+    const params=new URLSearchParams(window.location.search);
+    if(params.get("gmail_connect")!=="1"||gmailConnectHandled||!activeHouseholdId)return;
+    gmailConnectHandled=true;
+    if(!session?.provider_token||!session?.provider_refresh_token){
+      messageEl.textContent="Google sign-in completed, but Gmail authorization tokens were not returned. Please try Connect Gmail again and approve the read-only permission.";
+      history.replaceState({},document.title,window.location.pathname);
+      return;
+    }
+    connectGmailBtn.disabled=true;connectGmailBtn.textContent="Securing Gmail connection…";
+    try{
+      const {data,error}=await client.functions.invoke("gmail-connect",{body:{
+        household_id:activeHouseholdId,
+        access_token:session.provider_token,
+        refresh_token:session.provider_refresh_token,
+        expires_in:session.expires_in
+      }});
+      if(error||!data?.connected)throw new Error(data?.detail||data?.error||error?.message||"Could not save Gmail connection");
+      connectGmailBtn.textContent="Gmail connected";
+      connectGmailBtn.disabled=true;
+      messageEl.textContent="Gmail is securely connected for read-only access ("+data.email+"). Order discovery is the next step.";
+      toast("Gmail connected");
+    }catch(err){
+      connectGmailBtn.disabled=false;connectGmailBtn.textContent="Reconnect Gmail";
+      messageEl.textContent="Gmail connection could not be completed: "+(err.message||"Please try again.");
+    }finally{
+      history.replaceState({},document.title,window.location.pathname);
+    }
+  }
+  if(connectGmailBtn){
+    connectGmailBtn.addEventListener("click",async()=>{
+      if(!activeHouseholdId){messageEl.textContent="Sign in first; Hearth will create My Home automatically.";return;}
+      connectGmailBtn.disabled=true;connectGmailBtn.textContent="Opening Google…";
+      const redirectTo=window.location.origin+window.location.pathname+"?gmail_connect=1";
+      const {error}=await client.auth.signInWithOAuth({provider:"google",options:{
+        scopes:"https://www.googleapis.com/auth/gmail.readonly",
+        queryParams:{access_type:"offline",prompt:"consent"},
+        redirectTo
+      }});
+      if(error){
+        messageEl.textContent="Could not start Gmail authorization: "+error.message;
+        connectGmailBtn.disabled=false;connectGmailBtn.textContent="Connect Gmail";
+      }
+    });
+  }
   signInBtn.addEventListener("click",async()=>{
     signInBtn.disabled=true;signInBtn.textContent="Opening Google…";
     const {error}=await client.auth.signInWithOAuth({provider:"google",options:{redirectTo:window.location.href}});
