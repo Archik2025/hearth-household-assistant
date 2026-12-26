@@ -40,7 +40,7 @@ const HEARTH_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_lcJk3K_rlrHl5aA4qYR6GA_v
   const setSignedIn=async session=>{
     const user=session?.user;
     statusEl.textContent=user?"Signed in":"Not connected";
-    messageEl.textContent=user?"Your Google account is connected. Create a household to begin sharing inventory.":"Sign in with Google to start setting up shared household inventory.";
+    messageEl.textContent=user?"You are signed in. Create a household to set up your shared home.":"Sign in with Google, then create a shared home.";
     signInBtn.hidden=!!user; signedArea.hidden=!user;
     if(user){
       signedUser.textContent="Signed in as "+(user.email||user.user_metadata?.full_name||"Google account");
@@ -49,7 +49,7 @@ const HEARTH_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_lcJk3K_rlrHl5aA4qYR6GA_v
       if(members?.length){
         const ids=members.map(x=>x.household_id);
         const {data:homes}=await client.from("households").select("id,name").in("id",ids);
-        if(homes?.length)messageEl.textContent="Your shared household(s): "+homes.map(x=>x.name).join(", ")+". Cloud household access is ready.";
+        if(homes?.length){messageEl.textContent="Your household is "+homes[0].name+". Household membership is ready; pantry cloud sync is the next step."; $("householdLabel").textContent=homes[0].name; $("householdForm").hidden=true;}
       }
     }
   };
@@ -62,7 +62,7 @@ const HEARTH_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_lcJk3K_rlrHl5aA4qYR6GA_v
     e.preventDefault();const name=$("householdName").value.trim();if(!name)return;
     const {data,error}=await client.rpc("create_household",{household_name:name});
     if(error){messageEl.textContent="Could not create household: "+error.message;return;}
-    $("householdName").value="";messageEl.textContent="Household created successfully. Household ID: "+data+". Member invitations will be added next.";toast("Household created");
+    $("householdName").value="";const {data:home}=await client.from("households").select("id,name").eq("id",data).single();if(home){$("householdLabel").textContent=home.name;householdForm.hidden=true;messageEl.textContent="Your household is ready. Next we will connect Instamart and enable shared pantry sync.";}toast("Household created");
   });
   $("signOut").addEventListener("click",async()=>{const {error}=await client.auth.signOut();if(error)toast("Could not sign out");});
   const {data:{session}}=await client.auth.getSession();await setSignedIn(session);
