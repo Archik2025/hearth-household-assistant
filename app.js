@@ -83,8 +83,9 @@ const HEARTH_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_lcJk3K_rlrHl5aA4qYR6GA_v
   async function finishGmailConnection(session){
     if(sessionStorage.getItem("hearth_gmail_connect_pending")!=="1"||gmailConnectHandled||!activeHouseholdId)return;
     gmailConnectHandled=true;
-    if(!session?.provider_token||!session?.provider_refresh_token){
-      messageEl.textContent="Google sign-in completed, but Gmail authorization tokens were not returned. Please try Connect Gmail again and approve the read-only permission.";
+    if(!session?.provider_token){
+      messageEl.textContent="Google sign-in completed, but Supabase did not return the Gmail provider access token. Your household sign-in is still active; click Reconnect Gmail to retry the separate mailbox permission.";
+      connectGmailBtn.disabled=false;connectGmailBtn.textContent="Reconnect Gmail";
       sessionStorage.removeItem("hearth_gmail_connect_pending");
       return;
     }
@@ -99,7 +100,10 @@ const HEARTH_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_lcJk3K_rlrHl5aA4qYR6GA_v
       if(error||!data?.connected)throw new Error(data?.detail||data?.error||error?.message||"Could not save Gmail connection");
       connectGmailBtn.textContent="Gmail connected";
       connectGmailBtn.disabled=true;
-      messageEl.textContent="Gmail is securely connected for read-only access ("+data.email+"). Order discovery is the next step.";
+      if(scanGmailBtn)scanGmailBtn.disabled=false;
+      messageEl.textContent="Gmail is connected for read-only access ("+data.email+")."+(data.refresh_available?"":" This authorization may need reconnecting when its access token expires.");
+      gmailImportStatus.textContent="Gmail connected. Tap Scan Gmail orders to search for Swiggy and Instamart emails.";
+      await loadImportedGmailOrders();
       toast("Gmail connected");
     }catch(err){
       connectGmailBtn.disabled=false;connectGmailBtn.textContent="Reconnect Gmail";
@@ -137,7 +141,7 @@ const HEARTH_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_lcJk3K_rlrHl5aA4qYR6GA_v
       const redirectTo=window.location.origin+window.location.pathname;
       const {error}=await client.auth.signInWithOAuth({provider:"google",options:{
         scopes:"https://www.googleapis.com/auth/gmail.readonly",
-        queryParams:{access_type:"offline",prompt:"consent"},
+        queryParams:{access_type:"offline",prompt:"consent",include_granted_scopes:"true"},
         redirectTo
       }});
       if(error){
