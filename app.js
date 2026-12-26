@@ -76,12 +76,11 @@ const HEARTH_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_lcJk3K_rlrHl5aA4qYR6GA_v
     }
   };
   async function finishGmailConnection(session){
-    const params=new URLSearchParams(window.location.search);
-    if(params.get("gmail_connect")!=="1"||gmailConnectHandled||!activeHouseholdId)return;
+    if(sessionStorage.getItem("hearth_gmail_connect_pending")!=="1"||gmailConnectHandled||!activeHouseholdId)return;
     gmailConnectHandled=true;
     if(!session?.provider_token||!session?.provider_refresh_token){
       messageEl.textContent="Google sign-in completed, but Gmail authorization tokens were not returned. Please try Connect Gmail again and approve the read-only permission.";
-      history.replaceState({},document.title,window.location.pathname);
+      sessionStorage.removeItem("hearth_gmail_connect_pending");
       return;
     }
     connectGmailBtn.disabled=true;connectGmailBtn.textContent="Securing Gmail connection…";
@@ -101,14 +100,15 @@ const HEARTH_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_lcJk3K_rlrHl5aA4qYR6GA_v
       connectGmailBtn.disabled=false;connectGmailBtn.textContent="Reconnect Gmail";
       messageEl.textContent="Gmail connection could not be completed: "+(err.message||"Please try again.");
     }finally{
-      history.replaceState({},document.title,window.location.pathname);
+      sessionStorage.removeItem("hearth_gmail_connect_pending");
     }
   }
   if(connectGmailBtn){
     connectGmailBtn.addEventListener("click",async()=>{
       if(!activeHouseholdId){messageEl.textContent="Sign in first; Hearth will create My Home automatically.";return;}
       connectGmailBtn.disabled=true;connectGmailBtn.textContent="Opening Google…";
-      const redirectTo=window.location.origin+window.location.pathname+"?gmail_connect=1";
+      sessionStorage.setItem("hearth_gmail_connect_pending","1");
+      const redirectTo=window.location.origin+window.location.pathname;
       const {error}=await client.auth.signInWithOAuth({provider:"google",options:{
         scopes:"https://www.googleapis.com/auth/gmail.readonly",
         queryParams:{access_type:"offline",prompt:"consent"},
@@ -116,6 +116,7 @@ const HEARTH_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_lcJk3K_rlrHl5aA4qYR6GA_v
       }});
       if(error){
         messageEl.textContent="Could not start Gmail authorization: "+error.message;
+        sessionStorage.removeItem("hearth_gmail_connect_pending");
         connectGmailBtn.disabled=false;connectGmailBtn.textContent="Connect Gmail";
       }
     });
