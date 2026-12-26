@@ -5,7 +5,7 @@ Status: preparation draft; not submitted.
 ## Applicant
 - Track: Individual developer (confirm before submission).
 - Project: Hearth — open-source, mobile-first household inventory PWA.
-- Repository: https://github.com/Archik2025/hearth-household-assistant
+- Source repository: private; share source only through a Swiggy-approved private channel or temporary collaborator access if requested.
 - App preview: https://archik2025.github.io/hearth-household-assistant/
 
 ## Requested access
@@ -42,7 +42,7 @@ This URI is proposed only. It must be deployed, tested, and allowlisted by Swigg
 - Initial scope is read-only order-history import.
 
 ## Infrastructure details still to confirm
-- Static egress IP / gateway IP: not yet established. Do not claim a fixed IP until verified with the chosen hosting plan.
+- Static egress IP / gateway IP: not yet established. Confirm whether Swiggy requires this for the selected developer track; do not claim a fixed IP until verified with the chosen hosting plan.
 - Production domain: currently using the GitHub Pages preview; custom domain not selected.
 - Security contact: awaiting applicant confirmation.
 - Applicant track and legal name/entity: awaiting applicant confirmation.
@@ -59,5 +59,5 @@ This URI is proposed only. It must be deployed, tested, and allowlisted by Swigg
 ## Applicant decisions required before submission
 1. Confirm individual-developer vs company/startup track.
 2. Confirm the security contact email to share with Swiggy.
-3. Confirm that the public repository and app preview may be shared with Swiggy.
+3. App preview may be shared; source repository remains private unless Swiggy explicitly requests access through an approved private channel.
 4. Agree to review Swiggy's current Builders Club terms before submission.
