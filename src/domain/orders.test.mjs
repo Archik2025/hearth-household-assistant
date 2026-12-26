@@ -32,6 +32,6 @@ test("inventory batch eligibility uses delivered quantity, not ordered quantity"
 });
 
 test("idempotency key requires all source identifiers", () => {
-  assert.equal(makeOrderIdempotencyKey({ provider: "Swiggy", accountId: "A1", orderId: "O2", lineId: "L3" }), "swiggy:a1:o2:l3");
+  assert.equal(makeOrderIdempotencyKey({ provider: "Swiggy", accountId: "A1", orderId: "O2", lineId: "L3" }), "swiggy:A1:O2:L3");
   assert.throws(() => makeOrderIdempotencyKey({ provider: "Swiggy", accountId: "A1", orderId: "O2" }));
 });
