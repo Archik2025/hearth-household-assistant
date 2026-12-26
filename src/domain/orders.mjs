@@ -39,7 +39,7 @@ export function eligibleDeliveredQuantity(order, line) {
 export function makeOrderIdempotencyKey({ provider, accountId, orderId, lineId }) {
   const parts = [provider, accountId, orderId, lineId].map(v => String(v ?? "").trim());
   if (parts.some(v => !v)) throw new Error("Provider, account, order and line identifiers are required");
-  return parts.join(":").toLowerCase();
+  return [parts[0].toLowerCase(), ...parts.slice(1)].map(encodeURIComponent).join(":");
 }
 
 export function shouldCreateInventoryBatch(order, line) {
