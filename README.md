@@ -7,6 +7,7 @@ Hearth helps a household understand what it owns, what is running low, what is e
 ## What is in this repository now
 
 - Installable PWA: shared pantry, order review, and shopping list, stored in Supabase per household.
+- Today screen: meals you can cook, what to use first, and what to buy again. All plain rules in `kitchen.js`, with no AI.
 - Gmail importer (`supabase/functions/gmail-import`) that reads Swiggy Instamart and restaurant order emails. It has no AI dependency.
 - Deterministic order rules: restaurant orders never become pantry stock; only delivered grocery quantities can be received.
 - Swiggy MCP Streamable HTTP transport helper and order-history normalizers.
@@ -41,6 +42,7 @@ Run automated tests:
 ```bash
 node --test src/domain/*.test.mjs src/connectors/*.test.mjs src/pwa/*.test.mjs supabase/functions/gmail-import/*.test.mjs
 node --check app.js
+node --check kitchen.js
 node --check sw.js
 ```
 
@@ -59,6 +61,7 @@ for f in supabase/tests/scratch_setup.sql supabase/migrations/*.sql supabase/tes
 - [Swiggy order-history mapping](docs/SWIGGY-ORDER-HISTORY.md)
 - [Zomato MCP status](docs/ZOMATO-MCP.md)
 - [Order ingestion contract](docs/ORDER-INGESTION.md)
+- [Demo video script](docs/VIDEO-SCRIPT.md), [Swiggy application draft](docs/SWIGGY-ACCESS-APPLICATION.md), [privacy notice draft](docs/PRIVACY-DRAFT.md)
 - [Security policy](SECURITY.md)
 - [Coding-agent instructions](AGENTS.md) and [Claude instructions](CLAUDE.md)
 

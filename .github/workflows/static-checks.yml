@@ -15,6 +15,7 @@ jobs:
       - name: Check JavaScript syntax
         run: |
           node --check app.js
+          node --check kitchen.js
           node --check sw.js
       - name: Run domain and connector tests
         run: node --test src/domain/*.test.mjs src/connectors/*.test.mjs src/pwa/*.test.mjs supabase/functions/gmail-import/*.test.mjs

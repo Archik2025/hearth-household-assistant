@@ -20,6 +20,8 @@ const amount = item => item.unit === "item" ? String(Number(item.quantity)) : `$
 
 let client, user = null, home = null, gmail = null, scanning = false, editing = null;
 let pantry = [], orders = [], shopping = [];
+let meal = null, showAllMeals = false;
+const { identify, useFirst, suggestMeals, buyAgain, LABELS } = window.HearthKitchen;
 const drafts = new Map(); // Order line id -> { on, qty } while the member reviews an order.
 const openOrders = new Set();
 
@@ -81,6 +83,68 @@ async function loadGmail() {
 const loadAll = () => Promise.all([loadPantry(), loadOrders(), loadShopping()]);
 const connected = () => gmail?.status === "connected";
 
+const KINDS = [["fresh", "Fresh food"], ["basics", "Cooking basics"], ["snack", "Snacks and drinks"], ["home", "Around the house"], ["other", "Everything else"]];
+
+/* ---------- Today: what to cook, use first and buy ---------- */
+// "Still good" and "Have it" hide a suggestion on this device for a few days.
+const snoozes = () => { try { return JSON.parse(localStorage.getItem("hearth_snooze")) || {}; } catch { return {}; } };
+const snoozed = key => (snoozes()[key] || 0) > Date.now();
+function snooze(key, days) {
+  const live = Object.fromEntries(Object.entries(snoozes()).filter(([, until]) => until > Date.now()));
+  localStorage.setItem("hearth_snooze", JSON.stringify({ ...live, [key]: Date.now() + days * 864e5 }));
+  renderToday();
+}
+function freshness({ left, exact, item }) {
+  if (exact) return left < 0 ? `Expired ${shortDate(item.expires_on)}` : left === 0 ? "Expires today" : `Expires in ${plural(left, "day")}`;
+  const bought = `Added ${shortDate(item.added_at)}. `;
+  return bought + (left <= 0 ? "Usually past its best by now, so check it." : `Usually good for about ${plural(left, "more day")}.`);
+}
+const cookable = () => suggestMeals(pantry, new Date(), item => snoozed("use:" + item.id));
+const mealNote = found => found.missing.length ? `Needs ${found.missing.map(key => LABELS[key].toLowerCase()).join(", ")}` : "You have what you need";
+function renderToday() {
+  const meals = cookable(), first = useFirst(pantry).filter(row => !snoozed("use:" + row.item.id)).slice(0, 5);
+  const due = buyAgain(orders, pantry, shopping).filter(row => !snoozed("buy:" + row.key)).slice(0, 5);
+  const waiting = toReview().length;
+  $("todayPrompt").innerHTML = waiting ? `<div class="prompt"><span>${waiting === 1 ? "1 delivery" : waiting + " deliveries"} to check. Add what arrived so these suggestions stay right.</span><button class="primary" type="button" data-go="orders">Check deliveries</button></div>`
+    : pantry.length ? "" : `<div class="empty"><span>Once Hearth knows what’s in your kitchen, it suggests what to cook, what to use first and what to buy.</span>${connected() ? '<button class="primary" type="button" data-go="orders">Go to orders</button>' : '<button class="primary" type="button" data-connect>Connect Gmail</button>'}</div>`;
+  const shown = showAllMeals ? meals : meals.slice(0, 3);
+  $("todayBody").innerHTML = (pantry.length ? `<section class="block"><h2>What you can cook</h2>${shown.length ? `<ul class="list">${shown.map(found => `<li><button class="edit grow" type="button" data-meal="${esc(found.name)}"><b>${esc(found.name)}</b><small>${found.minutes} min · ${esc(mealNote(found))}</small>${found.urgent.length ? `<small class="soon">Uses up ${esc(found.urgent.map(item => LABELS[identify(item.product_name).key].toLowerCase()).slice(0, 3).join(", "))}</small>` : ""}</button><button class="quiet" type="button" data-meal="${esc(found.name)}" aria-label="See how to make ${esc(found.name)}">See how</button></li>`).join("")}</ul>${meals.length > 3 ? `<button class="quiet" type="button" data-more>${showAllMeals ? "Show fewer" : `Show ${meals.length - 3} more`}</button>` : ""}`
+      : '<p class="muted">Nothing matches yet. Add vegetables, eggs, bread, rice or dal and ideas will appear here.</p>'}</section>` : "")
+    + (first.length ? `<section class="block"><h2>Use these first</h2><ul class="list">${first.map(row => `<li><span class="grow">${esc(row.item.product_name)}<small class="${row.left <= 1 ? "soon" : ""}">${esc(freshness(row))}</small></span><span class="pair">${row.left <= 0 && !row.exact ? `<button class="quiet" type="button" data-keep="${row.item.id}" aria-label="${esc(row.item.product_name)} is still good">Still good</button>` : ""}<button class="quiet" type="button" data-finish="${row.item.id}" aria-label="${esc(row.item.product_name)} is finished">Finished</button></span></li>`).join("")}</ul></section>` : "")
+    + (due.length ? `<section class="block"><h2>Time to buy again</h2><ul class="list">${due.map(row => `<li><span class="grow">${esc(row.name)}<small>You buy this about every ${plural(row.every, "day")}. Last time was ${shortDate(row.last)}.</small></span><span class="pair"><button class="quiet" type="button" data-have="${esc(row.key)}" data-days="${Math.max(3, Math.round(row.every / 2))}" aria-label="I still have ${esc(row.name)}">Have it</button><button class="primary" type="button" data-buy="${esc(row.name)}" aria-label="Add ${esc(row.name)} to the shopping list">Add</button></span></li>`).join("")}</ul></section>` : "");
+}
+function openMeal(name) {
+  const found = cookable().find(option => option.name === name);
+  if (!found) return;
+  meal = { ...found, attempt: crypto.randomUUID() };
+  $("mealBody").innerHTML = `<div class="title"><h2>${esc(found.name)}</h2><button type="button" class="quiet" data-close>Close</button></div>
+    <p class="muted small">${found.minutes} min. Assumes you have oil, salt and everyday spices.</p>
+    <h3>From your pantry</h3><ul class="plain">${found.uses.map(item => `<li>${esc(item.product_name)}</li>`).join("")}</ul>
+    ${found.missing.length ? `<h3>To buy</h3><ul class="plain">${found.missing.map(key => `<li>${esc(LABELS[key])}</li>`).join("")}</ul><button class="quiet" type="button" data-missing>Add to shopping list</button>` : ""}
+    <h3>How to make it</h3><ol class="plain">${found.steps.map(step => `<li>${esc(step)}</li>`).join("")}</ol>
+    <button class="primary wide" type="button" data-cooked>I cooked this</button>`;
+  $("mealDialog").showModal();
+}
+function askFinished() {
+  $("mealBody").innerHTML = `<div class="title"><h2>Did you finish anything?</h2></div><p class="muted small">Tick what’s used up. Leave the rest.</p>
+    <ul class="list">${meal.uses.map(item => `<li><label class="line-label"><input type="checkbox" value="${item.id}"><span class="grow">${esc(item.product_name)}${Number(item.quantity) > 1 ? `<small>Takes 1 off the ${esc(amount(item))} you have</small>` : ""}</span></label></li>`).join("")}</ul>
+    <button class="primary wide" type="button" data-done>Done</button>`;
+}
+async function finishMeal() {
+  const finished = [...$("mealBody").querySelectorAll("input:checked")].map(box => meal.uses.find(item => item.id === box.value));
+  try {
+    // The key belongs to this meal, so tapping again after a dropped connection never counts twice.
+    for (const item of finished) must(await client.rpc("consume_inventory_batch", { p_batch_id: item.id, p_quantity: Math.min(1, Number(item.quantity)), p_reason: "Cooked", p_idempotency_key: `cook:${meal.attempt}:${item.id}` }));
+  } finally { $("mealDialog").close(); await loadPantry(); }
+  toast(finished.length ? "Pantry updated" : "Enjoy your meal");
+}
+async function addMissing() {
+  const names = meal.missing.map(key => LABELS[key]).filter(name => !shopping.some(item => !item.is_done && item.name.toLowerCase() === name.toLowerCase()));
+  for (const name of names) await addShopping(name, true);
+  $("mealDialog").close();
+  toast("Added to shopping list");
+}
+
 /* ---------- Pantry ---------- */
 function renderPantry() {
   const query = $("search").value.trim().toLowerCase(), soon = inDays(7), today = localDay();
@@ -88,23 +152,27 @@ function renderPantry() {
   const shown = pantry.filter(item => !query || item.product_name.toLowerCase().includes(query))
     .sort((a, b) => Boolean(expiring(b)) - Boolean(expiring(a)) || (expiring(a) ? a.expires_on.localeCompare(b.expires_on) : 0));
   $("search").hidden = pantry.length < 6 && !query;
-  $("pantryList").innerHTML = shown.map(item => {
+  const row = item => {
     const expiry = !item.expires_on ? "" : item.expires_on < today ? `<small class="soon">Expired ${shortDate(item.expires_on)}</small>`
       : `<small class="${expiring(item) ? "soon" : ""}">Expires ${shortDate(item.expires_on)}</small>`;
     return `<li><button class="edit grow" type="button" data-edit="${item.id}" aria-label="Edit ${esc(item.product_name)}">${esc(item.product_name)}
       <small>${item.storage_location ? esc(item.storage_location) + " · " : ""}Added ${shortDate(item.added_at)}</small>${expiry}</button>
       <span class="amount">${esc(amount(item))}</span>
       <button class="quiet" type="button" data-use="${item.id}" aria-label="Use one ${esc(item.product_name)}">Use 1</button></li>`;
+  };
+  $("pantryList").innerHTML = KINDS.map(([kind, title]) => {
+    const rows = shown.filter(item => identify(item.product_name).kind === kind);
+    return rows.length ? `<li class="heading"><h2>${title}</h2></li>${rows.map(row).join("")}` : "";
   }).join("") || (query ? '<li class="muted">Nothing matches that search.</li>' : "");
 
-  const waiting = toReview().length, local = localLeftovers();
+  const local = localLeftovers();
   let prompt = "";
-  if (waiting) prompt = `<div class="prompt"><span>${plural(waiting, "delivery").replace("deliverys", "deliveries")} ready to add to your pantry.</span><button class="primary" type="button" data-go="orders">Review deliveries</button></div>`;
-  else if (!pantry.length) prompt = connected()
+  if (!pantry.length) prompt = connected()
     ? '<div class="empty"><span>Your pantry is empty. Check your orders to fill it, or add an item yourself.</span><button class="primary" type="button" data-go="orders">Go to orders</button></div>'
     : '<div class="empty"><span>Your pantry is empty. Connect Gmail to fill it from your Instamart deliveries, or add an item yourself.</span><button class="primary" type="button" data-connect>Connect Gmail</button></div>';
   if (local.count) prompt += `<div class="prompt"><span>${plural(local.count, "item")} from an earlier version ${local.count === 1 ? "is" : "are"} saved only on this device.</span><button class="quiet" type="button" data-move-local>Move to your home</button></div>`;
   $("pantryPrompt").innerHTML = prompt;
+  renderToday();
 }
 async function useItem(item, quantity) {
   const left = Number(must(await client.rpc("consume_inventory_batch", { p_batch_id: item.id, p_quantity: quantity, p_reason: "Used", p_idempotency_key: "use:" + crypto.randomUUID() })));
@@ -160,7 +228,7 @@ const isRecent = order => Date.now() - new Date(order.delivered_at) < RECENT_DAY
 const isOpen = order => order.order_type === "grocery" && order.status === "delivered" && reviewState(order) === "open";
 const toReview = () => orders.filter(order => isOpen(order) && isRecent(order));
 function draft(line) {
-  if (!drafts.has(line.id)) drafts.set(line.id, { on: true, qty: Number(line.ordered_quantity) });
+  if (!drafts.has(line.id)) drafts.set(line.id, { on: !/^flyer\b/i.test(line.product_name), qty: Number(line.ordered_quantity) });
   return drafts.get(line.id);
 }
 const added = line => line.confidence === "confirmed";
@@ -203,7 +271,7 @@ async function acceptOrder(id) {
   const count = must(await client.rpc("accept_order_lines", { p_order_id: id, p_lines: lines }));
   openOrders.delete(id);
   await Promise.all([loadPantry(), loadOrders()]);
-  toast(`${plural(count, "item")} added`, { label: "See pantry", run: () => showTab("pantry") });
+  toast(`${plural(count, "item")} added`, { label: "What can I cook?", run: () => showTab("today") });
 }
 async function setReview(id, status) {
   const review = orders.find(o => o.id === id).import_reviews[0];
@@ -240,6 +308,7 @@ function renderShopping() {
   $("shoppingList").innerHTML = shopping.map(item => `<li class="${item.is_done ? "done" : ""}"><label class="line-label"><input type="checkbox" data-tick="${item.id}" ${item.is_done ? "checked" : ""}><span class="grow">${esc(item.name)}</span></label><button class="quiet" type="button" data-remove="${item.id}" aria-label="Remove ${esc(item.name)}">Remove</button></li>`).join("")
     || '<li class="muted">Nothing to buy right now.</li>';
   $("clearDone").hidden = !shopping.some(item => item.is_done);
+  renderToday();
 }
 async function addShopping(name, silent) {
   name = name.trim().slice(0, 200);
@@ -262,7 +331,7 @@ function showTab(name) {
   scrollTo(0, 0);
 }
 function showSignedOut() {
-  $("loading").hidden = true; $("tabs").hidden = true; $("welcome").hidden = false;
+  $("loading").hidden = true; $("tabs").hidden = true; $("openSettings").hidden = true; $("welcome").hidden = false;
   for (const tab of document.querySelectorAll(".tab")) tab.hidden = true;
 }
 
@@ -316,9 +385,9 @@ async function applySession(session) {
   home = must(await client.rpc("ensure_household"));
   await loadGmail();
   await loadAll();
-  $("loading").hidden = true; $("tabs").hidden = false;
+  $("loading").hidden = true; $("tabs").hidden = false; $("openSettings").hidden = false;
   const saved = sessionStorage.getItem("hearth_tab");
-  showTab(["pantry", "orders", "shopping", "settings"].includes(saved) ? saved : "pantry");
+  showTab(["today", "pantry", "orders", "shopping", "settings"].includes(saved) ? saved : "today");
   const justConnected = await finishGmail(session);
   const stale = Date.now() - Number(localStorage.getItem("hearth_last_scan") || 0) > 30 * 60000;
   if (justConnected || (connected() && stale)) scan(!justConnected).catch(error => notice(error.message));
@@ -344,13 +413,25 @@ function wire() {
   onClick("gmailButton", () => startGoogle(true));
   onClick("checkOrders", () => scan(false));
   onClick("addItem", () => openItem());
+  onClick("openSettings", () => showTab("settings"));
+  const prompts = { go: button => showTab(button.dataset.go), connect: () => startGoogle(true) };
+  delegate("todayPrompt", "click", prompts);
+  delegate("todayBody", "click", {
+    meal: button => openMeal(button.dataset.meal),
+    more: () => { showAllMeals = !showAllMeals; renderToday(); },
+    finish: button => { const item = pantryItem(button.dataset.finish); return useItem(item, Number(item.quantity)); },
+    keep: button => snooze("use:" + button.dataset.keep, 3),
+    have: button => snooze("buy:" + button.dataset.have, Number(button.dataset.days)),
+    buy: button => addShopping(button.dataset.buy),
+  });
+  delegate("mealBody", "click", { close: () => $("mealDialog").close(), missing: addMissing, cooked: askFinished, done: finishMeal });
   onClick("closeDialog", () => $("itemDialog").close());
   onClick("clearDone", async () => { must(await client.from("shopping_items").delete().eq("household_id", home).eq("is_done", true)); await loadShopping(); });
   $("search").addEventListener("input", renderPantry);
   $("itemForm").addEventListener("submit", event => { event.preventDefault(); act(event.submitter, saveItem).then(() => { if (!$("notice").hidden) $("itemDialog").close(); }); });
   $("shoppingForm").addEventListener("submit", event => { event.preventDefault(); act(event.submitter, async () => { await addShopping($("shoppingName").value, true); $("shoppingName").value = ""; }); });
   delegate("tabs", "click", { tab: button => showTab(button.dataset.tab) });
-  delegate("pantryPrompt", "click", { go: button => showTab(button.dataset.go), connect: () => startGoogle(true), "move-local": moveLocal });
+  delegate("pantryPrompt", "click", { ...prompts, "move-local": moveLocal });
   delegate("pantryList", "click", {
     use: button => { const item = pantryItem(button.dataset.use); return useItem(item, Math.min(1, Number(item.quantity))); },
     edit: button => openItem(pantryItem(button.dataset.edit)),

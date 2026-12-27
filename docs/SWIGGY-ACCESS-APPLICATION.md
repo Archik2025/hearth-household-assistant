@@ -1,63 +1,52 @@
-# Swiggy Builders Club access application — Hearth
+# Swiggy Builders Club access application: Hearth
 
-Status: preparation draft; not submitted.
+Status: draft, not submitted. Swiggy's current form and terms could not be opened when this was updated on 2026-12-27; compare this draft with them before submitting.
+
+## To confirm before submitting
+- [ ] Contact email. An earlier draft said `abhiroop7@gmail.com`; confirm the exact spelling.
+- [ ] Legal name.
+- [ ] Demo video link (see [script](VIDEO-SCRIPT.md)).
+- [ ] Privacy notice published (see [draft](PRIVACY-DRAFT.md)).
+- [ ] Swiggy's current terms read, especially on storing order history.
+- [ ] Disconnect and delete buttons, if Swiggy requires them in the app. Today both are handled by request.
 
 ## Applicant
-- Track: Individual developer building an independent project.
-- Project: Hearth — open-source, mobile-first household inventory PWA.
-- Source repository: private; share source only through a Swiggy-approved private channel or temporary collaborator access if requested.
-- App preview: https://archik2025.github.io/hearth-household-assistant/
+- Individual developer, independent project.
+- App: https://archik2025.github.io/hearth-household-assistant/
+- Source code: shared privately on request.
 
-## Requested access
-- Server: Instamart only for the first milestone (`https://mcp.swiggy.com/im`).
-- Purpose: user-authorized, read-only import of recent grocery order history into a household inventory assistant.
-- No cart, checkout, payment, or order-placement operations.
-- Food server can be requested later if separately approved; restaurant orders are not pantry stock.
+## What Hearth does
+Hearth is a mobile web app that helps a household use the groceries it buys. From confirmed deliveries it shows what can be cooked now, which fresh food to use first, and what is due to be bought again.
 
-## User experience
-1. A household member taps **Connect Swiggy** in Hearth.
-2. Hearth opens Swiggy's hosted OAuth consent page in the system browser.
-3. The user enters their mobile number and OTP on Swiggy's own page.
-4. Swiggy redirects to Hearth's exact HTTPS callback.
-5. Hearth exchanges the authorization code using OAuth 2.1 PKCE and stores the rotating tokens in server-side secret storage.
-6. Hearth calls the documented Instamart MCP order-history tool and presents imported orders for review.
-7. Only user-confirmed delivered grocery quantities are posted to household inventory. Uncertain or partial deliveries stay in review.
+It works today with the user's own Swiggy order emails, read with their permission through Gmail. Direct access would replace email reading with accurate, consented data.
 
-Hearth does not collect Swiggy passwords, OTPs, or payment details.
+## Access requested
+- Instamart server only (`https://mcp.swiggy.com/im`), read-only order history.
+- No cart, checkout, payment or order placement.
 
-## Proposed OAuth redirect URI
-`https://wvxgjkwqrjqbzdrojqoa.supabase.co/functions/v1/swiggy-oauth-callback`
+## How a user would connect
+1. The user taps Connect Swiggy and signs in on Swiggy's own page. Hearth never sees their password or OTP.
+2. Swiggy returns the user to Hearth's callback. Hearth uses OAuth 2.1 with PKCE and a one-time state value.
+3. Hearth reads recent Instamart orders and lists the items.
+4. The user confirms what arrived. Only confirmed groceries enter the pantry.
 
-This URI is proposed only. It must be deployed, tested, and allowlisted by Swiggy before user authorization can work.
+Callback URL: `https://wvxgjkwqrjqbzdrojqoa.supabase.co/functions/v1/swiggy-oauth-callback`
 
-## Architecture and data handling
-- Mobile-first PWA hosted on GitHub Pages.
-- Supabase Auth and Postgres provide household identity, membership, order, review, and inventory data.
-- Supabase Edge Functions act as the server-side OAuth callback and MCP client.
-- OAuth uses authorization-code flow with PKCE, per-user state, one-time authorization codes, token refresh/rotation, and disconnect/revocation.
-- Provider tokens are stored only in protected server-side storage; never in browser storage, public database rows, logs, or Git.
-- Database access is protected with Row Level Security. Each user's Swiggy connection is associated with that user and household.
-- Imported orders are deduplicated. Restaurant orders are excluded from pantry stock. Partial/ambiguous deliveries require user review.
-- Users can disconnect and request deletion of imported provider data.
-- Initial scope is read-only order-history import.
+The sign-in code is deployed but has not been tested against Swiggy, and Connect Swiggy is not shown in the app until access is approved.
 
-## Infrastructure details still to confirm
-- Static egress IP / gateway IP: not yet established. Confirm whether Swiggy requires this for the selected developer track; do not claim a fixed IP until verified with the chosen hosting plan.
-- Production domain: currently using the GitHub Pages preview; custom domain not selected.
-- Security contact: abhiroop7@gmail.com (provided by applicant).
-- Applicant track and legal name/entity: awaiting applicant confirmation.
-- Expected traffic: early private testing; initial estimate to be supplied by applicant.
-- Swiggy staging and production access: not yet granted.
+## Data handling
+- Kept: order number, date, total, items, quantities and prices. Not kept: delivery address, phone number or payment details.
+- Swiggy tokens would be encrypted and held only on the server.
+- Database rules restrict every household to its own data.
+- Repeat imports do not create duplicates. Restaurant orders never enter the pantry.
+- Order data is not sold, used for advertising, or sent to an AI model.
 
-## Compliance and launch gates
-- Swiggy must approve the exact callback URI and grant staging access.
-- Staging integration must be green for at least 48 hours before production access is requested.
-- Production access must be explicitly confirmed by Swiggy.
-- Hearth will not scrape Swiggy, use undocumented endpoints, bypass controls, or initiate purchases.
-- Publish a privacy notice and data-retention/deletion policy before inviting other households.
+## Hosting and scale
+- GitHub Pages for the app; Supabase (Mumbai) for sign-in, database and server functions.
+- No fixed outgoing IP address on the current plan.
+- Early private testing, one household today.
 
-## Applicant decisions required before submission
-1. Applicant confirmed as an individual developer.
-2. Security contact confirmed as abhiroop7@gmail.com.
-3. App preview may be shared; do not share source code publicly. Source repository visibility and access method must be resolved before submission.
-4. Applicant must review Swiggy's current Builders Club terms before submission.
+## Questions for Swiggy
+1. May an app store order history the user has consented to share, and for how long?
+2. Can the response include the delivered quantity per item for partial deliveries?
+3. Is a fixed IP address required for this track?

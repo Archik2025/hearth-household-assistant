@@ -10,7 +10,7 @@
 <div class="app">
 <header>
   <span class="brand"><span class="mark">h</span> hearth<span class="dot">.</span></span>
-  <button id="install" class="quiet" type="button" hidden>Install</button>
+  <span class="tools"><button id="install" class="quiet" type="button" hidden>Install</button><button id="openSettings" class="quiet" type="button" hidden>Settings</button></span>
 </header>
 <main>
   <div id="notice" class="notice" role="alert" hidden></div>
@@ -18,11 +18,17 @@
   <section id="loading" class="center muted">Opening your home…</section>
 
   <section id="welcome" class="welcome" hidden>
-    <h1>Know what’s in your kitchen, without typing it in.</h1>
-    <p>Hearth reads your Swiggy Instamart delivery emails, lists what arrived, and keeps your pantry up to date.</p>
+    <h1>What to cook, use up and buy, from what’s really in your kitchen.</h1>
+    <p>Hearth reads your Swiggy Instamart delivery emails, so it knows what you have without you typing it in.</p>
     <button class="primary wide" id="signInGmail" type="button">Continue with Google</button>
     <p class="muted small">Google will ask to let Hearth read your email. Hearth only looks for Swiggy order emails, and it can’t send, change or delete anything.</p>
     <button class="quiet" id="signInOnly" type="button">Sign in without connecting Gmail</button>
+  </section>
+
+  <section id="today" class="tab" hidden>
+    <div class="title"><h1>Today</h1></div>
+    <div id="todayPrompt"></div>
+    <div id="todayBody"></div>
   </section>
 
   <section id="pantry" class="tab" hidden>
@@ -53,10 +59,10 @@
 </main>
 
 <nav id="tabs" aria-label="Main" hidden>
+  <button type="button" data-tab="today">Today</button>
   <button type="button" data-tab="pantry">Pantry</button>
-  <button type="button" data-tab="orders">Orders<span id="ordersBadge" class="badge" hidden></span></button>
   <button type="button" data-tab="shopping">Shopping</button>
-  <button type="button" data-tab="settings">Settings</button>
+  <button type="button" data-tab="orders">Orders<span id="ordersBadge" class="badge" hidden></span></button>
 </nav>
 
 <dialog id="itemDialog"><form id="itemForm" method="dialog">
@@ -69,7 +75,8 @@
   <label>Expiry date, if you know it<input id="itemExpiry" type="date"></label>
   <button class="primary wide">Save</button>
 </form></dialog>
+<dialog id="mealDialog"><div id="mealBody"></div></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
 </div>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script><script src="./app.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script><script src="./kitchen.js"></script><script src="./app.js"></script>
 </body></html>

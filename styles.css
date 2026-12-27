@@ -73,3 +73,13 @@ nav button[aria-current]{background:var(--pale);color:var(--green)}
 #toast.show{opacity:1;visibility:visible}
 #toast button{border:0;background:none;color:#cfe6d8;font-weight:700;padding:0;min-height:30px}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
+.tools,.pair{display:flex;gap:8px;flex:none}
+.block{margin-bottom:30px}
+.block>h2{margin-bottom:4px}
+.block>.quiet{margin-top:12px}
+.list .heading{padding:22px 0 6px}
+h3{font-size:15px;margin:18px 0 4px}
+.plain{margin:0;padding-left:20px}.plain li{margin:4px 0}
+#mealDialog .wide{margin-top:20px}
+#mealDialog{max-height:85vh;overflow:auto}
