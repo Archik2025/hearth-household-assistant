@@ -19,6 +19,7 @@ const shortDate = value => {
 const amount = item => item.unit === "item" ? String(Number(item.quantity)) : `${Number(item.quantity)} ${item.unit}`;
 
 let client, user = null, home = null, gmail = null, scanning = false, editing = null;
+let members = [];
 let pantry = [], orders = [], shopping = [];
 let meal = null, showAllMeals = false;
 const { identify, useFirst, suggestMeals, buyAgain, LABELS } = window.HearthKitchen;
@@ -67,7 +68,7 @@ async function loadPantry() {
 async function loadOrders() {
   // Rows without an order id are leftovers of the first importer, which also picked up newsletters.
   orders = must(await client.from("imported_orders")
-    .select("id,order_type,status,merchant_name,total_amount,delivered_at,order_lines(id,product_name,ordered_quantity,delivered_quantity,unit_price,confidence,provider_line_id),import_reviews(id,status)")
+    .select("id,order_type,status,merchant_name,total_amount,delivered_at,order_lines(id,product_name,ordered_quantity,delivered_quantity,unit_price,confidence,provider_line_id),import_reviews(id,status),connected_accounts(user_id)")
     .eq("household_id", home).not("provider_order_id", "is", null).order("delivered_at", { ascending: false }).limit(200));
   for (const order of orders) order.order_lines.sort((a, b) => a.provider_line_id - b.provider_line_id);
   renderOrders();
@@ -80,7 +81,11 @@ async function loadGmail() {
   gmail = must(await client.from("connected_accounts").select("account_label,status").eq("household_id", home).eq("user_id", user.id).eq("provider", "gmail").maybeSingle());
   renderSettings();
 }
-const loadAll = () => Promise.all([loadPantry(), loadOrders(), loadShopping()]);
+async function loadMembers() {
+  members = must(await client.rpc("home_members", { p_household: home }));
+  renderSettings();
+}
+const loadAll = async () => { await loadMembers(); await Promise.all([loadPantry(), loadOrders(), loadShopping()]); };
 const connected = () => gmail?.status === "connected";
 
 const KINDS = [["fresh", "Fresh food"], ["basics", "Cooking basics"], ["snack", "Snacks and drinks"], ["home", "Around the house"], ["other", "Everything else"]];
@@ -247,7 +252,8 @@ function orderCard(order) {
   const count = lines.filter(line => !added(line) && draft(line).on).length;
   const actions = open ? `<div class="actions"><button class="primary" type="button" data-accept="${order.id}" ${count ? "" : "disabled"}>Add ${plural(count, "item")} to pantry</button><button class="quiet" type="button" data-dismiss="${order.id}">Skip this order</button></div>`
     : order.order_type === "grocery" && order.status === "delivered" && lines.some(line => !added(line)) ? `<div class="actions"><button class="quiet" type="button" data-reopen="${order.id}">Review again</button></div>` : "";
-  const details = [shortDate(order.delivered_at), plural(lines.length, "item"), rupees(order.total_amount), state].filter(Boolean).join(" · ");
+  const buyer = members.length > 1 && members.find(member => member.user_id === order.connected_accounts?.user_id);
+  const details = [buyer ? firstName(buyer) : "", shortDate(order.delivered_at), plural(lines.length, "item"), rupees(order.total_amount), state].filter(Boolean).join(" · ");
   return `<details class="order" data-order="${order.id}" ${openOrders.has(order.id) ? "open" : ""}><summary><span class="grow"><b>${esc(order.order_type === "grocery" ? "Instamart" : order.merchant_name || "Restaurant")}</b><small>${esc(details)}</small></span></summary><ul class="list">${rows}</ul>${actions}</details>`;
 }
 function renderOrders() {
@@ -322,9 +328,66 @@ async function addShopping(name, silent) {
 function renderSettings() {
   $("accountEmail").textContent = user?.email || "";
   $("gmailState").textContent = connected() ? `Reading Swiggy orders from ${gmail.account_label}` : "Not connected";
+  const me = members.find(member => member.user_id === user?.id);
+  $("invite").hidden = !["owner", "admin"].includes(me?.role);
+  $("members").innerHTML = members.map(member => {
+    const mine = member === me, button = members.length < 2 ? "" : mine ? "Leave" : me?.role === "owner" ? "Remove" : "";
+    return `<li><span class="grow">${esc(member.name)}${mine ? " (you)" : ""}</span>${button ? `<button class="quiet" type="button" data-member="${member.user_id}" aria-label="${button} ${esc(member.name)}">${button}</button>` : ""}</li>`;
+  }).join("");
   $("gmailDisconnect").hidden = !connected();
   $("gmailButton").textContent = connected() ? "Reconnect" : "Connect";
 }
+/* ---------- Sharing a home ---------- */
+const INVITE = "hearth_invite";
+const firstName = member => member.name.split(" ")[0];
+function ask(title, text, yes, no) {
+  $("askTitle").textContent = title; $("askText").textContent = text; $("askYes").textContent = yes; $("askNo").textContent = no;
+  $("askDialog").showModal();
+  return new Promise(resolve => {
+    const answer = value => { $("askDialog").onclose = null; $("askDialog").close(); resolve(value); };
+    $("askYes").onclick = () => answer(true);
+    $("askNo").onclick = () => answer(false);
+    $("askDialog").onclose = () => answer(false);
+  });
+}
+// Keeps the invite across Google sign-in and takes it out of the address bar.
+function rememberInvite() {
+  const token = /^#join=([0-9a-f]{64})$/.exec(location.hash)?.[1];
+  if (!token) return;
+  localStorage.setItem(INVITE, token);
+  history.replaceState({}, "", location.pathname);
+}
+async function answerInvite() {
+  const token = localStorage.getItem(INVITE);
+  if (!token) return "";
+  const invite = must(await client.rpc("preview_invite", { raw_token: token }))[0];
+  localStorage.removeItem(INVITE);
+  if (!invite) return "This invite link has expired or was already used. Ask for a new one.";
+  if (invite.already_member) return "";
+  $("loading").hidden = true;
+  const yes = await ask(`Join ${invite.invited_by}’s home?`, "You’ll share one pantry, shopping list and order history. Everyone in the home sees each other’s Swiggy orders, including past ones. Anything you already have in Hearth comes with you.", "Join this home", "Not now");
+  $("loading").hidden = false;
+  if (!yes) return "";
+  const { error } = await client.rpc("join_household", { raw_token: token });
+  return error ? error.message : "";
+}
+async function openInvite() {
+  const token = must(await client.rpc("create_household_invite", { target_household: home, validity: "2 days" }));
+  $("inviteLink").value = location.origin + location.pathname + "#join=" + token;
+  $("shareInvite").hidden = !navigator.share;
+  $("inviteDialog").showModal();
+}
+async function removeMember(id) {
+  const member = members.find(entry => entry.user_id === id), me = id === user.id;
+  const yes = me ? await ask("Leave this home?", "The pantry and shopping list stay with the others. Your imported orders leave this home, and you start with an empty one. Connect Gmail again to bring your orders back.", "Leave home", "Stay")
+    : await ask(`Remove ${member.name}?`, "They lose access to this home. Their imported orders are removed from it. The pantry and shopping list stay.", "Remove", "Cancel");
+  if (!yes) return;
+  must(await client.rpc("remove_member", { p_household: home, p_user: id }));
+  if (me) { localStorage.removeItem("hearth_last_scan"); sessionStorage.removeItem("hearth_tab"); return location.reload(); }
+  await loadAll();
+  toast(`${firstName(member)} removed`);
+}
+
 const GOOGLE_LEFTOVER = "Google didn’t confirm the disconnection. Also remove Hearth at myaccount.google.com/connections.";
 async function disconnectGmail() {
   const result = await callFunction("account", { action: "disconnect_gmail" });
@@ -350,6 +413,7 @@ function showTab(name) {
 }
 function showSignedOut() {
   $("loading").hidden = true; $("tabs").hidden = true; $("openSettings").hidden = true; $("welcome").hidden = false;
+  $("invited").hidden = !localStorage.getItem(INVITE);
   for (const tab of document.querySelectorAll(".tab")) tab.hidden = true;
 }
 
@@ -394,18 +458,20 @@ const onSession = session => queue = queue.then(() => applySession(session)).cat
 });
 async function applySession(session) {
   if (!session) {
-    user = home = gmail = null; pantry = []; orders = []; shopping = []; drafts.clear(); openOrders.clear();
+    user = home = gmail = null; members = []; pantry = []; orders = []; shopping = []; drafts.clear(); openOrders.clear();
     return showSignedOut();
   }
   if (user?.id === session.user.id) return;
   user = session.user;
   $("welcome").hidden = true; $("loading").hidden = false;
+  const inviteProblem = await answerInvite();
   home = must(await client.rpc("ensure_household"));
   await loadGmail();
   await loadAll();
   $("loading").hidden = true; $("tabs").hidden = false; $("openSettings").hidden = false;
   const saved = sessionStorage.getItem("hearth_tab");
   showTab(["today", "pantry", "orders", "shopping", "settings"].includes(saved) ? saved : "today");
+  if (inviteProblem) notice(inviteProblem);
   const justConnected = await finishGmail(session);
   const stale = Date.now() - Number(localStorage.getItem("hearth_last_scan") || 0) > 30 * 60000;
   if (justConnected || (connected() && stale)) scan(!justConnected).catch(error => notice(error.message));
@@ -429,6 +495,15 @@ function wire() {
   onClick("signInOnly", () => startGoogle(false));
   onClick("signOut", async () => { const { error } = await client.auth.signOut({ scope: "local" }); if (error) throw error; localStorage.removeItem("hearth_last_scan"); sessionStorage.removeItem("hearth_tab"); });
   onClick("gmailButton", () => startGoogle(true));
+  onClick("invite", openInvite);
+  onClick("shareInvite", () => navigator.share({ title: "Hearth", text: "Join our home on Hearth", url: $("inviteLink").value }).catch(error => { if (error.name !== "AbortError") throw error; }));
+  onClick("copyInvite", async () => {
+    try { await navigator.clipboard.writeText($("inviteLink").value); $("copyInvite").textContent = "Copied"; setTimeout(() => $("copyInvite").textContent = "Copy link", 2000); }
+    catch { $("inviteLink").select(); }
+  });
+  onClick("closeInvite", () => $("inviteDialog").close());
+  delegate("members", "click", { member: button => removeMember(button.dataset.member) });
+  addEventListener("hashchange", () => { if (location.hash.startsWith("#join=")) location.reload(); });
   onClick("gmailDisconnect", disconnectGmail);
   onClick("deleteData", () => $("deleteDialog").showModal());
   onClick("cancelDelete", () => $("deleteDialog").close());
@@ -481,6 +556,7 @@ async function start() {
   if ("serviceWorker" in navigator) addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(() => {}));
   wire();
   if (!window.supabase?.createClient) { $("loading").hidden = true; return notice("Hearth couldn’t load. Check your internet connection and refresh."); }
+  rememberInvite();
   // Read a failed Google return before Supabase processes the address, so it can be shown.
   const params = new URLSearchParams(location.hash.slice(1) || location.search);
   const failed = params.get("error_description") || params.get("error");

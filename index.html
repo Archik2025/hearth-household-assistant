@@ -18,6 +18,7 @@
   <section id="loading" class="center muted">Opening your home…</section>
 
   <section id="welcome" class="welcome" hidden>
+    <p id="invited" class="notice" hidden>You’ve been invited to share a home on Hearth. Sign in to see who it’s from.</p>
     <h1>What to cook, use up and buy, from what’s really in your kitchen.</h1>
     <p>Hearth reads your Swiggy Instamart delivery emails, so it knows what you have without you typing it in.</p>
     <button class="primary wide" id="signInGmail" type="button">Continue with Google</button>
@@ -53,6 +54,8 @@
   <section id="settings" class="tab" hidden>
     <div class="title"><h1>Settings</h1></div>
     <div class="setting"><div><b>Account</b><small id="accountEmail"></small></div><button class="quiet" id="signOut" type="button">Sign out</button></div>
+    <div class="setting"><div><b>Your home</b><small>Everyone here shares one pantry, shopping list and order history</small></div><button class="quiet" id="invite" type="button" hidden>Invite someone</button></div>
+    <ul id="members" class="list members"></ul>
     <div class="setting"><div><b>Gmail orders</b><small id="gmailState"></small></div><div class="pair"><button class="quiet" id="gmailDisconnect" type="button" hidden>Disconnect</button><button class="quiet" id="gmailButton" type="button">Connect</button></div></div>
     <div class="setting"><div><b>Swiggy direct connection</b><small id="swiggyState">Not available yet: it needs Swiggy’s approval. Your orders arrive through Gmail.</small></div></div>
     <div class="setting"><div><b>Privacy</b><small>What Hearth reads and keeps</small></div><a href="./privacy.html">Read</a></div>
@@ -78,6 +81,14 @@
   <button class="primary wide">Save</button>
 </form></dialog>
 <dialog id="mealDialog"><div id="mealBody"></div></dialog>
+<dialog id="askDialog"><div class="stack"><h2 id="askTitle"></h2><p id="askText"></p><button class="primary wide" id="askYes" type="button"></button><button class="quiet wide" id="askNo" type="button"></button></div></dialog>
+<dialog id="inviteDialog"><div class="stack">
+  <h2>Invite someone to your home</h2>
+  <p>Send this link to the person. It works once, for two days.</p>
+  <input id="inviteLink" readonly aria-label="Invite link">
+  <p class="muted small">They’ll see all orders in this home, including past ones, and you’ll see theirs.</p>
+  <button class="primary wide" id="shareInvite" type="button">Share link</button><button class="quiet wide" id="copyInvite" type="button">Copy link</button><button class="quiet wide" id="closeInvite" type="button">Done</button>
+</div></dialog>
 <dialog id="deleteDialog"><form method="dialog" id="deleteForm">
   <h2>Delete all your data?</h2>
   <p>This erases your orders, pantry, shopping list and account, and disconnects Gmail. It can’t be undone.</p>

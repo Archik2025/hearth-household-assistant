@@ -8,6 +8,7 @@ Hearth helps a household understand what it owns, what is running low, what is e
 
 - Installable PWA: shared pantry, order review, and shopping list, stored in Supabase per household.
 - Today screen: meals you can cook, what to use first, and what to buy again. All plain rules in `kitchen.js`, with no AI.
+- Shared homes: an owner sends a one-time invite link; everyone in the home sees the same orders, pantry and shopping list.
 - Gmail importer (`supabase/functions/gmail-import`) that reads Swiggy Instamart and restaurant order emails. It has no AI dependency.
 - Deterministic order rules: restaurant orders never become pantry stock; only delivered grocery quantities can be received.
 - Swiggy MCP Streamable HTTP transport helper and order-history normalizers.
@@ -49,7 +50,7 @@ node --check sw.js
 Database rules are tested on an empty scratch PostgreSQL database, never the live one:
 
 ```bash
-for f in supabase/tests/scratch_setup.sql supabase/migrations/*.sql supabase/tests/order_review.sql supabase/tests/delete_member_data.sql; do psql -v ON_ERROR_STOP=1 -f "$f" || break; done
+for f in supabase/tests/scratch_setup.sql supabase/migrations/*.sql supabase/tests/order_review.sql supabase/tests/delete_member_data.sql supabase/tests/share_home.sql; do psql -v ON_ERROR_STOP=1 -f "$f" || break; done
 ```
 
 ## Project documentation

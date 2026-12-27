@@ -87,3 +87,4 @@ a{color:var(--green)}
 .reading h2{margin:26px 0 6px}.reading p,.reading ul{margin:0 0 10px}.reading{padding-bottom:20px}.reading ul{padding-left:20px}
 .danger{color:#9b2f22}.danger.wide{background:#9b2f22;color:#fff;border-color:#9b2f22}
 .setting{flex-wrap:wrap}.setting>div:first-child{flex:1 1 180px}
+.members{padding-left:14px}.stack{display:grid;gap:12px}
