@@ -10,19 +10,17 @@ const $ = id => document.getElementById(id);
 const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const rupees = n => n == null ? "" : "₹" + Number(n).toLocaleString("en-IN", { maximumFractionDigits: 2 });
-const localDay = (date = new Date()) => new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
-const inDays = n => { const d = new Date(); d.setDate(d.getDate() + n); return localDay(d); };
 const shortDate = value => {
   const date = value.length === 10 ? new Date(value + "T00:00") : new Date(value);
   return date.toLocaleDateString("en-IN", { day: "numeric", month: "short", ...(date.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) });
 };
-const amount = item => item.unit === "item" ? String(Number(item.quantity)) : `${Number(item.quantity)} ${item.unit}`;
 
-let client, user = null, home = null, gmail = null, scanning = false, editing = null;
+let client, user = null, home = null, gmail = null, scanning = false;
 let members = [];
 let pantry = [], orders = [], shopping = [];
-let meal = null, showAllMeals = false;
-const { identify, useFirst, suggestMeals, buyAgain, LABELS } = window.HearthKitchen;
+let recipes = [], cooked = [];
+let meal = null, detail = null, editingRecipe = null, filter = "all";
+const { identify, keyOf, section, shortName, amountLeft, LEVELS, nearestLevel, isLow, daysLeft, useFirst, suggestMeals, matchAll, ownRecipe, habits, buyAgain, LABELS, RECIPES } = window.HearthKitchen;
 const drafts = new Map(); // Order line id -> { on, qty } while the member reviews an order.
 const openOrders = new Set();
 
@@ -46,8 +44,16 @@ function notice(message) { $("notice").textContent = message || ""; $("notice").
 async function act(button, work) {
   if (button?.disabled) return;
   if (button) button.disabled = true;
+  document.querySelectorAll("dialog > .notice").forEach(box => box.remove());
   try { notice(""); await work(); }
-  catch (error) { notice(error.message || "That didn’t work. Check your connection and try again."); scrollTo(0, 0); }
+  catch (error) {
+    const message = error.message || "That didn’t work. Check your connection and try again.", sheet = document.querySelector("dialog[open]");
+    if (!sheet) { notice(message); return scrollTo(0, 0); }
+    // An open sheet covers the page, so the message goes inside it and nothing typed is lost.
+    const box = document.createElement("p");
+    box.className = "notice"; box.setAttribute("role", "alert"); box.textContent = message;
+    sheet.append(box); box.scrollIntoView({ block: "nearest" });
+  }
   finally { if (button) button.disabled = false; }
 }
 const must = ({ data, error }) => { if (error) throw new Error(error.message); return data; };
@@ -85,90 +91,220 @@ async function loadMembers() {
   members = must(await client.rpc("home_members", { p_household: home }));
   renderSettings();
 }
-const loadAll = async () => { await loadMembers(); await Promise.all([loadPantry(), loadOrders(), loadShopping()]); };
+async function loadRecipes() {
+  const [own, meals] = await Promise.all([
+    client.from("recipes").select("id,name,minutes,ingredients,steps,source_url").eq("household_id", home).order("name"),
+    client.from("cooked_meals").select("id,name,cooked_at,created_by").eq("household_id", home).order("cooked_at", { ascending: false }).limit(10),
+  ]);
+  recipes = must(own).map(ownRecipe); cooked = must(meals);
+  renderToday();
+}
+const loadAll = async () => { await loadMembers(); await Promise.all([loadPantry(), loadOrders(), loadShopping(), loadRecipes()]); };
 const connected = () => gmail?.status === "connected";
 
-const KINDS = [["fresh", "Fresh food"], ["basics", "Cooking basics"], ["snack", "Snacks and drinks"], ["home", "Around the house"], ["other", "Everything else"]];
+/* ---------- Pictures and shared pieces ---------- */
+const ic = name => `<svg class="ic" aria-hidden="true"><use href="./icons/ui.svg#${name}"/></svg>`;
+const PHOTOS = new Set(["tomato", "onion", "potato", "beetroot", "carrot", "cucumber", "banana", "brinjal", "cauliflower", "capsicum", "lemon", "ginger", "garlic", "cabbage"]);
+const ICONS = { milk: "milk", curd: "milk", butter: "milk", paneer: "milk", egg: "egg", bread: "croissant", chicken: "drumstick", sausage: "drumstick", oil: "droplet", atta: "wheat", rice: "wheat", rava: "wheat", poha: "wheat", besan: "wheat", dal: "bean", chickpeas: "bean", beans: "bean", broadbeans: "bean", peas: "bean", fruit: "apple", noodles: "soup", pasta: "soup", lettuce: "salad" };
+const KIND_ICONS = { fresh: "leaf", snack: "cookie", home: "spray-can" };
+const SECTIONS = [["produce", "Vegetables and fruit"], ["fridge", "Fridge and bread"], ["basics", "Cupboard"], ["snack", "Snacks and drinks"], ["home", "Household"], ["other", "Other"]];
+function thumb(name, key = identify(name).key) {
+  const photo = PHOTOS.has(key) ? key : key === "fruit" && /\bapples?\b/i.test(name) ? "apple" : "";
+  return `<span class="thumb">${photo ? `<img src="./img/${photo}.webp" alt="" width="44" height="44">` : ic(ICONS[key] || KIND_ICONS[identify(name).kind] || "package")}</span>`;
+}
+const recipeThumb = recipe => thumb(LABELS[recipe.needs[0]] || recipe.name, recipe.needs[0] || null).replace("#package", "#cooking-pot");
+const head = (title, action = "") => `<div class="head"><h2>${title}</h2>${action}</div>`;
+const card = rows => `<div class="card">${rows.join("")}</div>`;
 
-/* ---------- Today: what to cook, use first and buy ---------- */
+/* ---------- Home: what to use, cook and buy ---------- */
 // "Still good" and "Have it" hide a suggestion on this device for a few days.
 const snoozes = () => { try { return JSON.parse(localStorage.getItem("hearth_snooze")) || {}; } catch { return {}; } };
 const snoozed = key => (snoozes()[key] || 0) > Date.now();
 function snooze(key, days) {
   const live = Object.fromEntries(Object.entries(snoozes()).filter(([, until]) => until > Date.now()));
   localStorage.setItem("hearth_snooze", JSON.stringify({ ...live, [key]: Date.now() + days * 864e5 }));
-  renderToday();
+  renderPantry();
 }
-function freshness({ left, exact, item }) {
-  if (exact) return left < 0 ? `Expired ${shortDate(item.expires_on)}` : left === 0 ? "Expires today" : `Expires in ${plural(left, "day")}`;
-  const bought = `Added ${shortDate(item.added_at)}. `;
-  return bought + (left <= 0 ? "Usually past its best by now, so check it." : `Usually good for about ${plural(left, "more day")}.`);
+const kept = item => snoozed("use:" + item.id);
+// Hearth says "about" unless the member entered a date.
+function freshness(item) {
+  const found = daysLeft(item, new Date());
+  if (!found || (!found.exact && kept(item))) return null;
+  const { left, exact } = found, tone = left <= 1 ? "now" : left <= 7 ? "soon" : "";
+  if (exact) return { left, exact, tone, short: left < 0 ? "Expired" : left === 0 ? "Today" : plural(left, "day"), long: left < 0 ? `Expired ${shortDate(item.expires_on)}` : left === 0 ? "Expires today" : `Expires in ${plural(left, "day")}` };
+  return { left, exact, tone, short: left <= 0 ? "Check it" : `About ${plural(left, "day")}`, long: left <= 0 ? "Usually past its best by now, so check it" : `Usually good for about ${plural(left, "more day")}` };
 }
-const cookable = () => suggestMeals(pantry, new Date(), item => snoozed("use:" + item.id));
-const mealNote = found => found.missing.length ? `Needs ${found.missing.map(key => LABELS[key].toLowerCase()).join(", ")}` : "You have what you need";
+const listed = name => shopping.some(item => !item.is_done && keyOf(item.name) === keyOf(name));
+const cookable = () => suggestMeals(pantry, new Date(), kept, recipes);
+function mealNote(found) {
+  const time = found.minutes ? `${found.minutes} min` : "";
+  const need = !found.needs.length ? (found.own ? "Your recipe" : "") : found.missing.length ? `needs ${found.missing.slice(0, 3).map(key => LABELS[key].toLowerCase()).join(", ")}${found.missing.length > 3 ? " and more" : ""}` : found.ready ? "you have what you need" : "";
+  const text = [time, need].filter(Boolean).join(", ");
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+const mealRow = found => `<button class="row" type="button" data-meal="${esc(found.id || found.name)}">${recipeThumb(found)}<span class="grow"><b>${esc(found.name)}</b><small>${esc(mealNote(found))}</small></span>${ic("chevron-right")}</button>`;
 function renderToday() {
-  const meals = cookable(), first = useFirst(pantry).filter(row => !snoozed("use:" + row.item.id)).slice(0, 5);
-  const due = buyAgain(orders, pantry, shopping).filter(row => !snoozed("buy:" + row.key)).slice(0, 5);
-  const waiting = toReview().length;
-  $("todayPrompt").innerHTML = waiting ? `<div class="prompt"><span>${waiting === 1 ? "1 delivery" : waiting + " deliveries"} to check. Add what arrived so these suggestions stay right.</span><button class="primary" type="button" data-go="orders">Check deliveries</button></div>`
-    : pantry.length ? "" : `<div class="empty"><span>Once Hearth knows what’s in your kitchen, it suggests what to cook, what to use first and what to buy.</span>${connected() ? '<button class="primary" type="button" data-go="orders">Go to orders</button>' : '<button class="primary" type="button" data-connect>Connect Gmail</button>'}</div>`;
-  const shown = showAllMeals ? meals : meals.slice(0, 3);
-  $("todayBody").innerHTML = (pantry.length ? `<section class="block"><h2>What you can cook</h2>${shown.length ? `<ul class="list">${shown.map(found => `<li><button class="edit grow" type="button" data-meal="${esc(found.name)}"><b>${esc(found.name)}</b><small>${found.minutes} min · ${esc(mealNote(found))}</small>${found.urgent.length ? `<small class="soon">Uses up ${esc(found.urgent.map(item => LABELS[identify(item.product_name).key].toLowerCase()).slice(0, 3).join(", "))}</small>` : ""}</button><button class="quiet" type="button" data-meal="${esc(found.name)}" aria-label="See how to make ${esc(found.name)}">See how</button></li>`).join("")}</ul>${meals.length > 3 ? `<button class="quiet" type="button" data-more>${showAllMeals ? "Show fewer" : `Show ${meals.length - 3} more`}</button>` : ""}`
-      : '<p class="muted">Nothing matches yet. Add vegetables, eggs, bread, rice or dal and ideas will appear here.</p>'}</section>` : "")
-    + (first.length ? `<section class="block"><h2>Use these first</h2><ul class="list">${first.map(row => `<li><span class="grow">${esc(row.item.product_name)}<small class="${row.left <= 1 ? "soon" : ""}">${esc(freshness(row))}</small></span><span class="pair">${row.left <= 0 && !row.exact ? `<button class="quiet" type="button" data-keep="${row.item.id}" aria-label="${esc(row.item.product_name)} is still good">Still good</button>` : ""}<button class="quiet" type="button" data-finish="${row.item.id}" aria-label="${esc(row.item.product_name)} is finished">Finished</button></span></li>`).join("")}</ul></section>` : "")
-    + (due.length ? `<section class="block"><h2>Time to buy again</h2><ul class="list">${due.map(row => `<li><span class="grow">${esc(row.name)}<small>You buy this about every ${plural(row.every, "day")}. Last time was ${shortDate(row.last)}.</small></span><span class="pair"><button class="quiet" type="button" data-have="${esc(row.key)}" data-days="${Math.max(3, Math.round(row.every / 2))}" aria-label="I still have ${esc(row.name)}">Have it</button><button class="primary" type="button" data-buy="${esc(row.name)}" aria-label="Add ${esc(row.name)} to the shopping list">Add</button></span></li>`).join("")}</ul></section>` : "");
+  const first = useFirst(pantry).filter(row => row.exact || !kept(row.item)).slice(0, 10);
+  const meals = cookable().filter(found => !found.missing.length).slice(0, 3), almost = meals.length ? [] : cookable().slice(0, 3);
+  const low = pantry.filter(item => isLow(item) && !listed(item.product_name)).map(item => ({ name: shortName(item.product_name), note: amountLeft(item) }));
+  const due = buyAgain(orders, pantry, shopping).filter(row => !snoozed("buy:" + row.key)).map(row => ({ name: row.name, note: `Usually every ${plural(row.every, "day")}`, key: row.key, days: Math.max(3, Math.round(row.every / 2)) }));
+  const buy = [...low, ...due].slice(0, 6), waiting = toReview().length;
+  $("todayPrompt").innerHTML = waiting ? `<div class="card" style="margin-top:14px"><button class="row" type="button" data-go="orders"><span class="thumb">${ic("receipt")}</span><span class="grow"><b>${waiting === 1 ? "1 delivery" : waiting + " deliveries"} to check</b><small>Add what arrived to your pantry</small></span>${ic("chevron-right")}</button></div>`
+    : pantry.length ? "" : `<div class="empty"><span>Once Hearth knows what’s in your kitchen, it shows what to use first, what to cook and what to buy.</span>${connected() ? '<button class="primary" type="button" data-go="orders">Go to orders</button>' : '<button class="primary" type="button" data-connect>Connect Gmail</button>'}</div>`;
+  $("todayBody").innerHTML = (first.length ? head("Use soon", '<button class="link" type="button" data-go="pantry">See pantry</button>') + `<div class="shelf">${first.map(({ item }) => {
+      const state = freshness(item);
+      return `<button class="tile" type="button" data-item="${item.id}">${thumb(item.product_name)}<b>${esc(shortName(item.product_name))}</b>${amountLeft(item) ? `<small>${esc(amountLeft(item))}</small>` : ""}<span class="state ${state.tone}">${esc(state.exact && state.left > 0 ? state.short + " left" : state.short)}</span></button>`;
+    }).join("")}</div>` : "")
+    + (pantry.length ? head(meals.length ? "Cook tonight" : almost.length ? "Almost there" : "Cook tonight", '<button class="link" type="button" data-go="recipes">All recipes</button>')
+      + (meals.length || almost.length ? card([...meals, ...almost].map(mealRow)) : '<p class="card blank">Nothing matches what you have yet. Add vegetables, eggs, rice or dal, or one of your own recipes.</p>') : "")
+    + (buy.length ? head("Running low", '<button class="link" type="button" data-go="shopping">Shopping list</button>') + card(buy.map(row => `<div class="row">${thumb(row.name)}<span class="grow"><b>${esc(row.name)}</b><small>${esc(row.note)}</small></span>${row.key ? `<button class="icon" type="button" data-have="${esc(row.key)}" data-days="${row.days}" aria-label="I still have ${esc(row.name)}">${ic("x")}</button>` : ""}<button class="add" type="button" data-buy="${esc(row.name)}" aria-label="Add ${esc(row.name)} to the shopping list">Add</button></div>`)) : "");
+  $("openSettings").innerHTML = (members.length ? members : [{ name: user?.email || "?" }]).slice(0, 3).map(member => `<span>${esc(member.name.trim().charAt(0).toUpperCase())}</span>`).join("");
+  renderRecipes();
 }
-function openMeal(name) {
-  const found = cookable().find(option => option.name === name);
+
+/* ---------- Recipes and cooking ---------- */
+const everyRecipe = () => matchAll([...recipes, ...RECIPES], pantry, new Date(), kept);
+const findRecipe = id => everyRecipe().find(option => (option.id || option.name) === id);
+function renderRecipes() {
+  const query = $("recipeSearch").value.trim().toLowerCase();
+  const hit = found => !query || [found.name, ...(found.ingredients || []), ...[...found.needs, ...found.extras].map(key => LABELS[key])].join(" ").toLowerCase().includes(query);
+  const all = everyRecipe().filter(hit), own = all.filter(found => found.own);
+  const order = new Map(cookable().map((found, i) => [found.name, i]));
+  const ready = all.filter(found => !found.own && found.ready).sort((a, b) => (order.get(a.name) ?? 99) - (order.get(b.name) ?? 99));
+  const rest = all.filter(found => !found.own && !found.ready).sort((a, b) => a.missing.length - b.missing.length);
+  $("recipeList").innerHTML = (own.length ? head("Your recipes") + card(own.map(mealRow)) : query ? "" : head("Your recipes") + '<div class="card"><button class="row" type="button" data-new-recipe><span class="thumb">' + ic("plus") + '</span><span class="grow"><b>Add your first recipe</b><small>Type it, or save a link</small></span></button></div>')
+    + (ready.length ? head("You can cook now") + card(ready.map(mealRow)) : "")
+    + (rest.length ? head("More ideas") + card(rest.map(mealRow)) : "")
+    + (!all.length ? '<p class="blank">No recipes match that search.</p>' : "")
+    + (cooked.length && !query ? head("Recently cooked") + card(cooked.map(entry => { const cook = members.length > 1 && members.find(member => member.user_id === entry.created_by); return `<div class="row"><span class="grow"><b>${esc(entry.name)}</b><small>${esc([shortDate(entry.cooked_at), cook ? firstName(cook) : ""].filter(Boolean).join(", "))}</small></span></div>`; })) : "");
+}
+const sheetTitle = title => `<div class="title"><h2>${esc(title)}</h2><button type="button" class="icon" data-close aria-label="Close">${ic("x")}</button></div>`;
+function openSheet(id) { document.querySelectorAll("dialog > .notice").forEach(box => box.remove()); if (!$(id).open) $(id).showModal(); $(id).scrollTop = 0; }
+function openMeal(id) {
+  const found = findRecipe(id);
   if (!found) return;
   meal = { ...found, attempt: crypto.randomUUID() };
-  $("mealBody").innerHTML = `<div class="title"><h2>${esc(found.name)}</h2><button type="button" class="quiet" data-close>Close</button></div>
-    <p class="muted small">${found.minutes} min. Assumes you have oil, salt and everyday spices.</p>
-    <h3>From your pantry</h3><ul class="plain">${found.uses.map(item => `<li>${esc(item.product_name)}</li>`).join("")}</ul>
-    ${found.missing.length ? `<h3>To buy</h3><ul class="plain">${found.missing.map(key => `<li>${esc(LABELS[key])}</li>`).join("")}</ul><button class="quiet" type="button" data-missing>Add to shopping list</button>` : ""}
-    <h3>How to make it</h3><ol class="plain">${found.steps.map(step => `<li>${esc(step)}</li>`).join("")}</ol>
-    <button class="primary wide" type="button" data-cooked>I cooked this</button>`;
-  $("mealDialog").showModal();
+  const missing = new Set(found.missing), line = (text, state) => `<li class="${state === "need" ? "gap" : state ? "" : "extra"}">${ic(state === "need" ? "shopping-cart" : state === "have" ? "check" : "leaf")}<span>${esc(text)}${state === "need" ? "<small> to buy</small>" : ""}</span></li>`;
+  const lines = found.own ? found.ingredients.map(text => { const { key } = identify(text); return line(text, missing.has(key) ? "need" : found.needs.includes(key) ? "have" : ""); })
+    : [...found.uses.map(item => line(shortName(item.product_name), "have")), ...found.missing.map(key => line(LABELS[key], "need"))];
+  $("mealBody").innerHTML = `${sheetTitle(found.name)}<p class="muted">${esc(mealNote(found))}</p>
+    ${found.source_url ? `<p style="margin-top:10px"><a href="${esc(found.source_url)}" target="_blank" rel="noopener noreferrer">Open the original recipe</a></p>` : ""}
+    ${lines.length ? `<h3>Ingredients</h3><ul class="have">${lines.join("")}</ul>${found.own ? "" : '<p class="muted small">Plus oil, salt and everyday spices.</p>'}` : ""}
+    ${found.missing.length ? '<button class="quiet wide" style="margin-top:10px" type="button" data-missing>Add missing to shopping list</button>' : ""}
+    ${found.steps.length ? `<h3>Steps</h3><ol class="plain">${found.steps.map(step => `<li>${esc(step)}</li>`).join("")}</ol>` : ""}
+    <div class="stackless"><button class="primary wide" type="button" data-cooked>I cooked this</button>${found.own ? '<button class="link" type="button" data-edit-recipe>Edit recipe</button>' : ""}</div>`;
+  openSheet("mealDialog");
 }
-function askFinished() {
-  $("mealBody").innerHTML = `<div class="title"><h2>Did you finish anything?</h2></div><p class="muted small">Tick what’s used up. Leave the rest.</p>
-    <ul class="list">${meal.uses.map(item => `<li><label class="line-label"><input type="checkbox" value="${item.id}"><span class="grow">${esc(item.product_name)}${Number(item.quantity) > 1 ? `<small>Takes 1 off the ${esc(amount(item))} you have</small>` : ""}</span></label></li>`).join("")}</ul>
-    <button class="primary wide" type="button" data-done>Done</button>`;
+// Cooking something that isn't picked from a list: name it, or choose a matching recipe.
+function askMeal() {
+  $("mealBody").innerHTML = `${sheetTitle("What did you cook?")}<form id="dishForm" class="inline"><input id="dish" required maxlength="120" placeholder="Aloo gobi, dal and rice…" aria-label="What did you cook?" autocomplete="off"><button class="primary">Next</button></form><div id="dishMatches"></div>`;
+  const show = () => {
+    const query = $("dish").value.trim().toLowerCase();
+    const found = (query ? everyRecipe().filter(option => option.name.toLowerCase().includes(query)) : cookable().filter(option => !option.missing.length)).slice(0, 5);
+    $("dishMatches").innerHTML = found.length ? `<h3>${query ? "Matching recipes" : "From what you have"}</h3>` + card(found.map(option => `<button class="row" type="button" data-pick="${esc(option.id || option.name)}">${recipeThumb(option)}<span class="grow"><b>${esc(option.name)}</b></span>${ic("chevron-right")}</button>`)) : "";
+  };
+  $("dish").oninput = show;
+  $("dishForm").onsubmit = event => {
+    event.preventDefault();
+    const name = $("dish").value.trim();
+    if (!name) return;
+    // Pantry items named in the text ("potato and egg curry") are offered first.
+    const words = name.toLowerCase().split(/,|\band\b|\bwith\b|\s+/).map(word => identify(word).key).filter(Boolean);
+    meal = { name, attempt: crypto.randomUUID(), uses: pantry.filter(item => words.includes(identify(item.product_name).key)) };
+    askLevels();
+  };
+  show(); openSheet("mealDialog"); $("dish").focus();
 }
+const levelButtons = (item, chosen) => `<div class="levels" role="group" aria-label="How much ${esc(shortName(item.product_name))} is left">${LEVELS.map(([label, share]) => `<button type="button" data-level="${share}" data-of="${item.id}" aria-pressed="${share === chosen}">${label}</button>`).join("")}</div>`;
+function askLevels() {
+  meal.levels = new Map();
+  const food = pantry.filter(item => ["produce", "fridge", "basics", "other"].includes(section(item.product_name)));
+  const row = item => `<li><div class="top">${thumb(item.product_name)}<span class="grow"><b>${esc(shortName(item.product_name))}</b>${amountLeft(item) ? `<small>${esc(amountLeft(item))}</small>` : ""}</span></div>${levelButtons(item, nearestLevel(item))}</li>`;
+  const others = food.filter(item => !meal.uses.some(used => used.id === item.id));
+  $("mealBody").innerHTML = `${sheetTitle("How much is left?")}<p class="muted">After ${esc(meal.name)}. Change only what you used.</p>
+    <ul class="used">${meal.uses.map(row).join("")}</ul>
+    ${others.length ? `<details class="group" ${meal.uses.length ? "" : "open"}><summary><span>${meal.uses.length ? "Used something else too?" : "What did you use?"}</span></summary><ul class="used">${others.map(row).join("")}</ul></details>` : ""}
+    <div class="stackless"><button class="primary wide" type="button" data-done>Save</button></div>`;
+  openSheet("mealDialog");
+}
+function pressLevel(button) {
+  for (const other of button.parentElement.children) other.setAttribute("aria-pressed", String(other === button));
+  return Number(button.dataset.level);
+}
+const quantityAt = (item, level) => Math.round(Number(item.quantity_received) * level * 1000) / 1000;
 async function finishMeal() {
-  const finished = [...$("mealBody").querySelectorAll("input:checked")].map(box => meal.uses.find(item => item.id === box.value));
-  try {
-    // The key belongs to this meal, so tapping again after a dropped connection never counts twice.
-    for (const item of finished) must(await client.rpc("consume_inventory_batch", { p_batch_id: item.id, p_quantity: Math.min(1, Number(item.quantity)), p_reason: "Cooked", p_idempotency_key: `cook:${meal.attempt}:${item.id}` }));
-  } finally { $("mealDialog").close(); await loadPantry(); }
-  toast(finished.length ? "Pantry updated" : "Enjoy your meal");
+  const levels = [...meal.levels].filter(([id]) => pantryItem(id)).map(([id, level]) => ({ batch_id: id, left: quantityAt(pantryItem(id), level) }));
+  // The id belongs to this meal, so tapping again after a dropped connection never counts twice.
+  must(await client.rpc("log_meal", { p_id: meal.attempt, p_household: home, p_name: meal.name, p_recipe: meal.own ? meal.id : null, p_levels: levels }));
+  $("mealDialog").close();
+  toast(levels.length ? "Saved. Pantry updated" : "Saved. Enjoy your meal");
+  await Promise.all([loadPantry(), loadRecipes()]);
 }
 async function addMissing() {
-  const names = meal.missing.map(key => LABELS[key]).filter(name => !shopping.some(item => !item.is_done && item.name.toLowerCase() === name.toLowerCase()));
+  const names = meal.missing.map(key => LABELS[key]).filter(name => !listed(name));
   for (const name of names) await addShopping(name, true);
   $("mealDialog").close();
-  toast("Added to shopping list");
+  toast(names.length ? "Added to shopping list" : "Already on your shopping list");
+}
+function openRecipeForm(recipe) {
+  editingRecipe = recipe || null;
+  $("recipeForm").reset();
+  $("recipeTitle").textContent = recipe ? "Edit recipe" : "Add a recipe";
+  $("deleteRecipe").hidden = !recipe;
+  if (recipe) { $("recipeName").value = recipe.name; $("recipeLink").value = recipe.source_url || ""; $("recipeIngredients").value = recipe.ingredients.join("\n"); $("recipeSteps").value = recipe.steps.join("\n"); $("recipeMinutes").value = recipe.minutes || ""; }
+  openSheet("recipeDialog");
+}
+async function saveRecipe() {
+  const link = $("recipeLink").value.trim();
+  if (link && !/^https?:\/\//i.test(link)) throw new Error("The link should start with https://");
+  const row = { name: $("recipeName").value.trim(), source_url: link || null, steps: $("recipeSteps").value.trim(), minutes: Number($("recipeMinutes").value) || null,
+    ingredients: $("recipeIngredients").value.split("\n").map(line => line.trim().slice(0, 200)).filter(Boolean).slice(0, 80) };
+  if (!row.name) throw new Error("Give the recipe a name.");
+  must(await (editingRecipe ? client.from("recipes").update(row).eq("id", editingRecipe.id) : client.from("recipes").insert({ ...row, household_id: home })));
+  $("recipeDialog").close();
+  toast("Recipe saved");
+  await loadRecipes();
+}
+async function deleteRecipe() {
+  if (!await ask("Delete this recipe?", `“${editingRecipe.name}” will be removed for everyone in your home.`, "Delete", "Keep it")) return;
+  must(await client.from("recipes").delete().eq("id", editingRecipe.id));
+  $("recipeDialog").close();
+  toast("Recipe deleted");
+  await loadRecipes();
+}
+const ADD_MENU = [["meal", "cooking-pot", "I cooked something", "Updates what you have left"], ["recipe", "book-open", "A recipe", "Type it, or save a link"], ["item", "refrigerator", "A pantry item", "Something you already have"], ["buy", "shopping-cart", "Something to buy", "Goes on the shopping list"], ["orders", "receipt", "New Instamart orders", "Checks your email for deliveries"]];
+function openAdd() {
+  $("addMenu").innerHTML = ADD_MENU.filter(([key]) => key !== "orders" || connected()).map(([key, icon, title, note]) => `<button class="row" type="button" data-new="${key}"><span class="thumb">${ic(icon)}</span><span class="grow"><b>${title}</b><small>${note}</small></span></button>`).join("");
+  openSheet("addDialog");
+}
+function pickAdd(key) {
+  $("addDialog").close();
+  if (key === "meal") return askMeal();
+  if (key === "recipe") return openRecipeForm();
+  if (key === "item") return openItem();
+  if (key === "buy") { showTab("shopping"); return $("shoppingName").focus(); }
+  showTab("orders");
+  return scan(false);
 }
 
 /* ---------- Pantry ---------- */
 function renderPantry() {
-  const query = $("search").value.trim().toLowerCase(), soon = inDays(7), today = localDay();
-  const expiring = item => item.expires_on && item.expires_on <= soon;
-  const shown = pantry.filter(item => !query || item.product_name.toLowerCase().includes(query))
-    .sort((a, b) => Boolean(expiring(b)) - Boolean(expiring(a)) || (expiring(a) ? a.expires_on.localeCompare(b.expires_on) : 0));
-  $("search").hidden = pantry.length < 6 && !query;
+  const query = $("search").value.trim().toLowerCase();
+  const present = SECTIONS.filter(([key]) => pantry.some(item => section(item.product_name) === key));
+  if (!present.some(([key]) => key === filter)) filter = "all";
+  $("pantryTools").hidden = !pantry.length;
+  $("search").placeholder = `Search ${plural(pantry.length, "item")}`;
+  $("filters").innerHTML = [["all", "All"], ...present].map(([key, title]) => `<button type="button" data-filter="${key}" aria-pressed="${key === filter}">${title}</button>`).join("");
   const row = item => {
-    const expiry = !item.expires_on ? "" : item.expires_on < today ? `<small class="soon">Expired ${shortDate(item.expires_on)}</small>`
-      : `<small class="${expiring(item) ? "soon" : ""}">Expires ${shortDate(item.expires_on)}</small>`;
-    return `<li><button class="edit grow" type="button" data-edit="${item.id}" aria-label="Edit ${esc(item.product_name)}">${esc(item.product_name)}
-      <small>${item.storage_location ? esc(item.storage_location) + " · " : ""}Added ${shortDate(item.added_at)}</small>${expiry}</button>
-      <span class="amount">${esc(amount(item))}</span>
-      <button class="quiet" type="button" data-use="${item.id}" aria-label="Use one ${esc(item.product_name)}">Use 1</button></li>`;
+    const state = isLow(item) ? { short: "Low", tone: "now" } : freshness(item);
+    const note = [amountLeft(item), item.storage_location].filter(Boolean).join(", ") || `${item.source === "manual" ? "Added" : "Bought"} ${shortDate(item.added_at)}`;
+    return `<button class="row" type="button" data-item="${item.id}">${thumb(item.product_name)}<span class="grow"><b>${esc(shortName(item.product_name))}</b><small>${esc(note)}</small></span>${state && (state.left ?? 0) <= 7 ? `<span class="state ${state.tone}">${esc(state.short)}</span>` : ""}${ic("chevron-right")}</button>`;
   };
-  $("pantryList").innerHTML = KINDS.map(([kind, title]) => {
-    const rows = shown.filter(item => identify(item.product_name).kind === kind);
-    return rows.length ? `<li class="heading"><h2>${title}</h2></li>${rows.map(row).join("")}` : "";
-  }).join("") || (query ? '<li class="muted">Nothing matches that search.</li>' : "");
+  const rank = item => freshness(item)?.left ?? 999;
+  $("pantryList").innerHTML = SECTIONS.filter(([key]) => filter === "all" || filter === key).map(([key, title]) => {
+    const rows = pantry.filter(item => section(item.product_name) === key && (!query || item.product_name.toLowerCase().includes(query) || shortName(item.product_name).toLowerCase().includes(query))).sort((a, b) => rank(a) - rank(b));
+    return rows.length ? head(title, `<span class="muted small">${plural(rows.length, "item")}</span>`) + card(rows.map(row)) : "";
+  }).join("") || (query ? '<p class="blank">Nothing matches that search.</p>' : "");
 
   const local = localLeftovers();
   let prompt = "";
@@ -179,28 +315,41 @@ function renderPantry() {
   $("pantryPrompt").innerHTML = prompt;
   renderToday();
 }
-async function useItem(item, quantity) {
-  const left = Number(must(await client.rpc("consume_inventory_batch", { p_batch_id: item.id, p_quantity: quantity, p_reason: "Used", p_idempotency_key: "use:" + crypto.randomUUID() })));
+function openDetail(id) {
+  const item = pantryItem(id);
+  if (!item) return;
+  detail = { item, level: null, attempt: crypto.randomUUID() };
+  const state = freshness(item), name = shortName(item.product_name);
+  const order = orders.find(entry => entry.order_lines.some(line => line.id === item.order_line_id));
+  const buyer = members.length > 1 && order && members.find(member => member.user_id === order.connected_accounts?.user_id);
+  const habit = habits(orders).get(keyOf(item.product_name));
+  const fact = (label, value) => value ? `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>` : "";
+  $("detailBody").innerHTML = `<div class="title"><span></span><button type="button" class="icon" data-close aria-label="Close">${ic("x")}</button></div>
+    <div class="hero" style="margin-top:-40px;padding-right:40px">${thumb(item.product_name)}<div class="grow"><h2>${esc(name)}</h2>${name !== item.product_name ? `<small>${esc(item.product_name)}</small>` : ""}${state ? `<span class="state ${state.tone}" style="white-space:normal">${esc(state.long)}</span>` : ""}</div></div>
+    <h3 style="margin-top:0">How much is left?</h3>${levelButtons(item, nearestLevel(item))}
+    <dl class="facts"><div><dt>Amount</dt><dd id="detailAmount">${esc(amountLeft(item) || "All of it")}</dd></div>
+      ${fact(item.source === "manual" ? "Added" : "Bought", shortDate(item.added_at) + (item.source === "manual" ? "" : ", Instamart"))}${fact("Ordered by", buyer && firstName(buyer))}${fact("You usually buy", habit && `Every ${plural(habit.every, "day")}`)}
+      <label>Kept in<input id="detailLocation" maxlength="60" placeholder="Not set" value="${esc(item.storage_location || "")}"></label>
+      <label>Expiry date<input id="detailExpiry" type="date" value="${esc(item.expires_on || "")}"></label></dl>
+    <div class="stackless"><button class="primary wide" type="button" data-save>Save</button>${state && !state.exact && state.left <= 1 ? '<button class="quiet wide" type="button" data-keep>It’s still good</button>' : ""}<button class="link" type="button" data-buy>${listed(name) ? "On your shopping list" : "Add to shopping list"}</button></div>`;
+  openSheet("detailDialog");
+}
+async function saveDetail() {
+  const { item, level, attempt } = detail, name = shortName(item.product_name);
+  const location = $("detailLocation").value.trim(), expiry = $("detailExpiry").value || null;
+  if (location !== (item.storage_location || "") || expiry !== item.expires_on) must(await client.rpc("update_inventory_batch", { p_batch_id: item.id, p_expires_on: expiry, p_storage_location: location, p_category: item.category }));
+  if (level !== null) must(await client.rpc("set_inventory_level", { p_batch_id: item.id, p_left: quantityAt(item, level), p_reason: "Checked", p_idempotency_key: `level:${attempt}:${level}` }));
+  $("detailDialog").close();
+  if (level === 0 && !listed(name)) toast(`${name} finished`, { label: "Add to shopping list", run: () => act(null, () => addShopping(name)) });
+  else toast("Pantry updated");
   await loadPantry();
-  if (left > 0) return toast(`${left} left`);
-  toast(`${item.product_name} finished`, { label: "Add to shopping list", run: () => act(null, () => addShopping(item.product_name)) });
 }
-function openItem(item) {
-  editing = item || null;
-  $("itemForm").reset();
-  $("itemTitle").textContent = item ? item.product_name : "Add an item";
-  $("newFields").hidden = !!item;
-  $("itemName").required = $("itemQty").required = $("itemUnit").required = !item;
-  $("itemLocation").value = item?.storage_location || ""; $("itemExpiry").value = item?.expires_on || "";
-  $("itemDialog").showModal();
-}
+function openItem() { $("itemForm").reset(); openSheet("itemDialog"); }
 async function saveItem() {
-  const location = $("itemLocation").value, expiry = $("itemExpiry").value || null;
-  if (editing) must(await client.rpc("update_inventory_batch", { p_batch_id: editing.id, p_expires_on: expiry, p_storage_location: location, p_category: editing.category }));
-  else await addManual({ name: $("itemName").value, qty: Number($("itemQty").value), unit: $("itemUnit").value, expiry, location });
+  await addManual({ name: $("itemName").value, qty: Number($("itemQty").value), unit: $("itemUnit").value, expiry: $("itemExpiry").value || null, location: $("itemLocation").value });
   $("itemDialog").close();
+  toast("Added to pantry");
   await loadPantry();
-  toast("Pantry updated");
 }
 const addManual = async item => must(await client.rpc("add_manual_inventory", {
   p_household_id: home, p_product_name: item.name, p_quantity: item.qty, p_unit: item.unit || "item",
@@ -254,7 +403,7 @@ function orderCard(order) {
     : order.order_type === "grocery" && order.status === "delivered" && lines.some(line => !added(line)) ? `<div class="actions"><button class="quiet" type="button" data-reopen="${order.id}">Review again</button></div>` : "";
   const buyer = members.length > 1 && members.find(member => member.user_id === order.connected_accounts?.user_id);
   const details = [buyer ? firstName(buyer) : "", shortDate(order.delivered_at), plural(lines.length, "item"), rupees(order.total_amount), state].filter(Boolean).join(" · ");
-  return `<details class="order" data-order="${order.id}" ${openOrders.has(order.id) ? "open" : ""}><summary><span class="grow"><b>${esc(order.order_type === "grocery" ? "Instamart" : order.merchant_name || "Restaurant")}</b><small>${esc(details)}</small></span></summary><ul class="list">${rows}</ul>${actions}</details>`;
+  return `<details class="order" data-order="${order.id}" ${openOrders.has(order.id) ? "open" : ""}><summary><span class="grow"><b>${esc(order.order_type === "grocery" ? "Instamart" : order.merchant_name || "Restaurant")}</b><small>${esc(details)}</small></span></summary><ul class="lines">${rows}</ul>${actions}</details>`;
 }
 function renderOrders() {
   const review = toReview(), groceries = orders.filter(order => order.order_type === "grocery");
@@ -277,7 +426,7 @@ async function acceptOrder(id) {
   const count = must(await client.rpc("accept_order_lines", { p_order_id: id, p_lines: lines }));
   openOrders.delete(id);
   await Promise.all([loadPantry(), loadOrders()]);
-  toast(`${plural(count, "item")} added`, { label: "What can I cook?", run: () => showTab("today") });
+  toast(`${plural(count, "item")} added`, { label: "Go to Home", run: () => showTab("today") });
 }
 async function setReview(id, status) {
   const review = orders.find(o => o.id === id).import_reviews[0];
@@ -302,7 +451,7 @@ async function scan(quiet) {
     $("scanStatus").textContent = "";
     if (error.code === "gmail_token_expired") {
       if (!quiet) return startGoogle(true);
-      $("scanStatus").textContent = "Tap “Check for new orders” to look for recent deliveries.";
+      $("scanStatus").textContent = "Tap “Check for new” to look for recent deliveries.";
     } else if (error.code === "gmail_not_connected") { await loadGmail(); }
     else if (!quiet) throw error;
     else $("scanStatus").textContent = "Couldn’t check your email just now.";
@@ -311,8 +460,8 @@ async function scan(quiet) {
 
 /* ---------- Shopping ---------- */
 function renderShopping() {
-  $("shoppingList").innerHTML = shopping.map(item => `<li class="${item.is_done ? "done" : ""}"><label class="line-label"><input type="checkbox" data-tick="${item.id}" ${item.is_done ? "checked" : ""}><span class="grow">${esc(item.name)}</span></label><button class="quiet" type="button" data-remove="${item.id}" aria-label="Remove ${esc(item.name)}">Remove</button></li>`).join("")
-    || '<li class="muted">Nothing to buy right now.</li>';
+  $("shoppingList").innerHTML = shopping.map(item => `<li class="row ${item.is_done ? "done" : ""}"><label class="line-label"><input type="checkbox" data-tick="${item.id}" ${item.is_done ? "checked" : ""}>${thumb(item.name)}<span class="grow">${esc(item.name)}</span></label><button class="icon" type="button" data-remove="${item.id}" aria-label="Remove ${esc(item.name)}">${ic("x")}</button></li>`).join("")
+    || '<li class="blank">Nothing to buy right now.</li>';
   $("clearDone").hidden = !shopping.some(item => item.is_done);
   renderToday();
 }
@@ -332,7 +481,7 @@ function renderSettings() {
   $("invite").hidden = !["owner", "admin"].includes(me?.role);
   $("members").innerHTML = members.map(member => {
     const mine = member === me, button = members.length < 2 ? "" : mine ? "Leave" : me?.role === "owner" ? "Remove" : "";
-    return `<li><span class="grow">${esc(member.name)}${mine ? " (you)" : ""}</span>${button ? `<button class="quiet" type="button" data-member="${member.user_id}" aria-label="${button} ${esc(member.name)}">${button}</button>` : ""}</li>`;
+    return `<li class="row"><span class="grow">${esc(member.name)}${mine ? " (you)" : ""}</span>${button ? `<button class="quiet" type="button" data-member="${member.user_id}" aria-label="${button} ${esc(member.name)}">${button}</button>` : ""}</li>`;
   }).join("");
   $("gmailDisconnect").hidden = !connected();
   $("gmailButton").textContent = connected() ? "Reconnect" : "Connect";
@@ -365,7 +514,7 @@ async function answerInvite() {
   if (!invite) return "This invite link has expired or was already used. Ask for a new one.";
   if (invite.already_member) return "";
   $("loading").hidden = true;
-  const yes = await ask(`Join ${invite.invited_by}’s home?`, "You’ll share one pantry, shopping list and order history. Everyone in the home sees each other’s Swiggy orders, including past ones. Anything you already have in Hearth comes with you.", "Join this home", "Not now");
+  const yes = await ask(`Join ${invite.invited_by}’s home?`, "You’ll share one pantry, shopping list, recipes and order history. Everyone in the home sees each other’s Swiggy orders, including past ones. Anything you already have in Hearth comes with you.", "Join this home", "Not now");
   $("loading").hidden = false;
   if (!yes) return "";
   const { error } = await client.rpc("join_household", { raw_token: token });
@@ -379,8 +528,8 @@ async function openInvite() {
 }
 async function removeMember(id) {
   const member = members.find(entry => entry.user_id === id), me = id === user.id;
-  const yes = me ? await ask("Leave this home?", "The pantry and shopping list stay with the others. Your imported orders leave this home, and you start with an empty one. Connect Gmail again to bring your orders back.", "Leave home", "Stay")
-    : await ask(`Remove ${member.name}?`, "They lose access to this home. Their imported orders are removed from it. The pantry and shopping list stay.", "Remove", "Cancel");
+  const yes = me ? await ask("Leave this home?", "The pantry, recipes and shopping list stay with the others. Your imported orders leave this home, and you start with an empty one. Connect Gmail again to bring your orders back.", "Leave home", "Stay")
+    : await ask(`Remove ${member.name}?`, "They lose access to this home. Their imported orders are removed from it. The pantry, recipes and shopping list stay.", "Remove", "Cancel");
   if (!yes) return;
   must(await client.rpc("remove_member", { p_household: home, p_user: id }));
   if (me) { localStorage.removeItem("hearth_last_scan"); sessionStorage.removeItem("hearth_tab"); return location.reload(); }
@@ -408,11 +557,11 @@ async function deleteData() {
 function showTab(name) {
   sessionStorage.setItem("hearth_tab", name);
   for (const tab of document.querySelectorAll(".tab")) tab.hidden = tab.id !== name;
-  for (const button of $("tabs").children) button.dataset.tab === name ? button.setAttribute("aria-current", "page") : button.removeAttribute("aria-current");
+  for (const button of $("tabs").children) button.dataset.tab === (["orders", "settings"].includes(name) ? "today" : name) ? button.setAttribute("aria-current", "page") : button.removeAttribute("aria-current");
   scrollTo(0, 0);
 }
 function showSignedOut() {
-  $("loading").hidden = true; $("tabs").hidden = true; $("openSettings").hidden = true; $("welcome").hidden = false;
+  $("loading").hidden = true; $("tabs").hidden = true; $("welcome").hidden = false;
   $("invited").hidden = !localStorage.getItem(INVITE);
   for (const tab of document.querySelectorAll(".tab")) tab.hidden = true;
 }
@@ -458,7 +607,7 @@ const onSession = session => queue = queue.then(() => applySession(session)).cat
 });
 async function applySession(session) {
   if (!session) {
-    user = home = gmail = null; members = []; pantry = []; orders = []; shopping = []; drafts.clear(); openOrders.clear();
+    user = home = gmail = null; members = []; pantry = []; orders = []; shopping = []; recipes = []; cooked = []; drafts.clear(); openOrders.clear();
     return showSignedOut();
   }
   if (user?.id === session.user.id) return;
@@ -468,9 +617,9 @@ async function applySession(session) {
   home = must(await client.rpc("ensure_household"));
   await loadGmail();
   await loadAll();
-  $("loading").hidden = true; $("tabs").hidden = false; $("openSettings").hidden = false;
+  $("loading").hidden = true; $("tabs").hidden = false;
   const saved = sessionStorage.getItem("hearth_tab");
-  showTab(["today", "pantry", "orders", "shopping", "settings"].includes(saved) ? saved : "today");
+  showTab(["today", "pantry", "recipes", "orders", "shopping", "settings"].includes(saved) ? saved : "today");
   if (inviteProblem) notice(inviteProblem);
   const justConnected = await finishGmail(session);
   const stale = Date.now() - Number(localStorage.getItem("hearth_last_scan") || 0) > 30 * 60000;
@@ -514,25 +663,47 @@ function wire() {
   const prompts = { go: button => showTab(button.dataset.go), connect: () => startGoogle(true) };
   delegate("todayPrompt", "click", prompts);
   delegate("todayBody", "click", {
+    go: prompts.go,
+    item: button => openDetail(button.dataset.item),
     meal: button => openMeal(button.dataset.meal),
-    more: () => { showAllMeals = !showAllMeals; renderToday(); },
-    finish: button => { const item = pantryItem(button.dataset.finish); return useItem(item, Number(item.quantity)); },
-    keep: button => snooze("use:" + button.dataset.keep, 3),
     have: button => snooze("buy:" + button.dataset.have, Number(button.dataset.days)),
     buy: button => addShopping(button.dataset.buy),
   });
-  delegate("mealBody", "click", { close: () => $("mealDialog").close(), missing: addMissing, cooked: askFinished, done: finishMeal });
-  onClick("closeDialog", () => $("itemDialog").close());
+  onClick("logMeal", askMeal);
+  onClick("openOrders", () => showTab("orders"));
+  onClick("addRecipe", () => openRecipeForm());
+  onClick("deleteRecipe", deleteRecipe);
+  for (const button of document.querySelectorAll("[data-back]")) button.addEventListener("click", () => showTab("today"));
+  for (const sheet of document.querySelectorAll("dialog")) sheet.addEventListener("click", event => {
+    if (event.target.closest("[data-close]")) return sheet.close();
+    // Tapping the dimmed page closes a sheet, unless it is a form or a question.
+    const box = sheet.getBoundingClientRect(), outside = event.clientY < box.top || event.clientX < box.left || event.clientX > box.right || event.clientY > box.bottom;
+    if (event.target === sheet && outside && ["addDialog", "detailDialog"].includes(sheet.id)) sheet.close();
+  });
+  delegate("addMenu", "click", { new: button => pickAdd(button.dataset.new) });
+  delegate("recipeList", "click", { meal: button => openMeal(button.dataset.meal), "new-recipe": () => openRecipeForm() });
+  $("recipeSearch").addEventListener("input", renderRecipes);
+  $("recipeForm").addEventListener("submit", event => { event.preventDefault(); act(event.submitter, saveRecipe); });
+  delegate("mealBody", "click", {
+    missing: addMissing, cooked: askLevels, done: finishMeal,
+    pick: button => { const id = button.dataset.pick; openMeal(id); askLevels(); },
+    level: button => { meal.levels.set(button.dataset.of, pressLevel(button)); },
+    "edit-recipe": () => { $("mealDialog").close(); openRecipeForm(recipes.find(recipe => recipe.id === meal.id)); },
+  });
+  delegate("detailBody", "click", {
+    level: button => { detail.level = pressLevel(button); $("detailAmount").textContent = amountLeft(detail.item, quantityAt(detail.item, detail.level)) || "All of it"; },
+    save: saveDetail,
+    keep: () => { snooze("use:" + detail.item.id, 3); $("detailDialog").close(); },
+    buy: async () => { const name = shortName(detail.item.product_name); if (!listed(name)) await addShopping(name, true); $("detailDialog").close(); toast("On your shopping list"); },
+  });
   onClick("clearDone", async () => { must(await client.from("shopping_items").delete().eq("household_id", home).eq("is_done", true)); await loadShopping(); });
   $("search").addEventListener("input", renderPantry);
-  $("itemForm").addEventListener("submit", event => { event.preventDefault(); act(event.submitter, saveItem).then(() => { if (!$("notice").hidden) $("itemDialog").close(); }); });
+  $("itemForm").addEventListener("submit", event => { event.preventDefault(); act(event.submitter, saveItem); });
   $("shoppingForm").addEventListener("submit", event => { event.preventDefault(); act(event.submitter, async () => { await addShopping($("shoppingName").value, true); $("shoppingName").value = ""; }); });
-  delegate("tabs", "click", { tab: button => showTab(button.dataset.tab) });
+  delegate("tabs", "click", { tab: button => showTab(button.dataset.tab), add: openAdd });
+  delegate("filters", "click", { filter: button => { filter = button.dataset.filter; renderPantry(); } });
   delegate("pantryPrompt", "click", { ...prompts, "move-local": moveLocal });
-  delegate("pantryList", "click", {
-    use: button => { const item = pantryItem(button.dataset.use); return useItem(item, Math.min(1, Number(item.quantity))); },
-    edit: button => openItem(pantryItem(button.dataset.edit)),
-  });
+  delegate("pantryList", "click", { item: button => openDetail(button.dataset.item) });
   delegate("ordersList", "click", {
     connect: () => startGoogle(true),
     accept: button => acceptOrder(button.dataset.accept),
@@ -548,8 +719,8 @@ function wire() {
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && home && !scanning && !$("tabs").hidden) loadAll().catch(() => {}); });
 
   let installPrompt;
-  addEventListener("beforeinstallprompt", event => { event.preventDefault(); installPrompt = event; $("install").hidden = false; });
-  $("install").addEventListener("click", async () => { installPrompt?.prompt(); await installPrompt?.userChoice; $("install").hidden = true; });
+  addEventListener("beforeinstallprompt", event => { event.preventDefault(); installPrompt = event; $("installRow").hidden = false; });
+  $("install").addEventListener("click", async () => { installPrompt?.prompt(); await installPrompt?.userChoice; $("installRow").hidden = true; });
 }
 
 async function start() {

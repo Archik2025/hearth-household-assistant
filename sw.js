@@ -2,10 +2,11 @@
 // - Only the shell files below are handled. Supabase, Google and every other request goes
 //   straight to the network and is never cached (it can hold private household data).
 // - Network first, cache only as an offline fallback, so a deploy never leaves an old app running.
-const VERSION = 18;
+const VERSION = 19;
 const CACHE = "hearth-shell-v" + VERSION;
 const BASE = "/hearth-household-assistant/";
-const FILES = [BASE, BASE + "index.html", BASE + "styles.css", BASE + "app.js", BASE + "kitchen.js", BASE + "manifest.webmanifest", BASE + "icons/icon.svg"];
+const FILES = ["", "index.html", "styles.css", "app.js", "kitchen.js", "manifest.webmanifest", "icons/icon.svg", "icons/ui.svg", "fonts/inter.woff2",
+  ..."tomato onion potato beetroot carrot cucumber banana brinjal cauliflower capsicum lemon ginger garlic cabbage apple".split(" ").map(name => `img/${name}.webp`)].map(file => BASE + file);
 
 self.addEventListener("install", event => {
   event.waitUntil((async () => {

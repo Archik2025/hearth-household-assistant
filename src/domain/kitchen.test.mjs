@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import "../../kitchen.js";
-const { identify, useFirst, suggestMeals, buyAgain, LABELS, RECIPES } = globalThis.HearthKitchen;
+const { identify, useFirst, suggestMeals, buyAgain, LABELS, RECIPES, shortName, amountLeft, nearestLevel, isLow, ownRecipe, matchAll, section } = globalThis.HearthKitchen;
 const now = new Date("2026-12-27T12:00");
 const item = (product_name, added_at = "2026-12-27", expires_on = null) => ({ product_name, added_at, expires_on });
 const order = (day, names, extra = {}) => ({ order_type: "grocery", status: "delivered", delivered_at: day, order_lines: names.map(product_name => ({ product_name })), ...extra });
@@ -45,4 +45,36 @@ test("meals: expired food is never suggested, and a vegetable dish needs a veget
   const old = [item("Beetroot", "2026-12-10")];
   assert.deepEqual(names(old, now), []);
   assert.ok(names(old, now, () => true).includes("Beetroot poriyal"));
+});
+test("short names drop sizes and slogans but keep brands", () => {
+  const cases = { "Onion (Eerulli) 1 kg": "Onion", "Farm Eggs | Pack of 12": "Eggs", "Aashirvaad Atta 5 kg": "Aashirvaad Atta", "Fortune Mustard Oil (Kachi Ghani) - 1 L": "Fortune Mustard Oil", "Mango Alphonso": "Mango Alphonso", "Superior Atta, 100 % Whole Wheat Flour, 0% Maida": "Superior Atta", "Cotton Trunk - Navy (Pack of 2, L)": "Cotton Trunk - Navy", "500 g": "500 g" };
+  for (const [name, short] of Object.entries(cases)) assert.equal(shortName(name), short);
+});
+test("amounts use only what the name or member says", () => {
+  const left = (product_name, quantity, quantity_received, unit = "item") => amountLeft({ product_name, quantity, quantity_received, unit });
+  assert.equal(left("Onion 1 kg", 0.5, 1), "About 500 g");
+  assert.equal(left("Milk 500 ml", 4, 4), "2 litres");
+  assert.equal(left("Eggs pack of 12", 0.5, 1), "About 6 pieces");
+  assert.equal(left("Roasted Peanut (26g Protein Per Pack)", 1, 1), "");
+  assert.equal(left("Tomato", 1, 1), "");
+  assert.equal(left("Tomato", 0.5, 1), "About half left");
+  assert.equal(left("Tomato", 0.25, 1), "A little left");
+  assert.equal(left("Tomato", 3, 4), "3 packs");
+  assert.equal(left("Rice", 1.5, 2, "kg"), "About 1.5 kg");
+});
+test("levels: nearest choice and running low", () => {
+  const at = (quantity, quantity_received, product_name = "Rice") => ({ product_name, quantity, quantity_received });
+  assert.deepEqual([[1, 1], [0.5, 1], [0.25, 1], [3, 4], [1, 4], [0.01, 1]].map(([q, r]) => nearestLevel(at(q, r))), [1, 0.5, 0.25, 0.5, 0.25, 0.25]);
+  assert.ok(isLow(at(0.25, 1))); assert.ok(!isLow(at(0.5, 1)));
+});
+test("own recipes: known ingredients are matched, spices are never missing", () => {
+  const own = ownRecipe({ id: "r", name: "Amma’s dal", minutes: null, ingredients: ["1 cup toor dal", "2 tomatoes", "salt", "curry leaves"], steps: "Boil.\n\nTemper." });
+  assert.deepEqual([own.needs, own.steps], [["dal", "tomato"], ["Boil.", "Temper."]]);
+  const [found] = matchAll([own], [item("Toor Dal")], now);
+  assert.deepEqual([found.missing, found.ready], [["tomato"], false]);
+  assert.equal(suggestMeals([item("Toor Dal"), item("Tomato")], now, undefined, [own])[0].name, "Amma’s dal");
+  assert.equal(matchAll([ownRecipe({ name: "Link only", ingredients: [], steps: "" })], [], now)[0].ready, false);
+});
+test("pantry sections", () => {
+  assert.deepEqual(["Milk", "Onion", "Rice", "Lay's Chips", "Soap", "Thing"].map(section), ["fridge", "produce", "basics", "snack", "home", "other"]);
 });
