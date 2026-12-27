@@ -7,8 +7,10 @@ Hearth helps a household understand what it owns, what is running low, what is e
 ## What is in this repository now
 
 - Installable PWA: shared pantry, order review, and shopping list, stored in Supabase per household.
-- Today screen: meals you can cook, what to use first, and what to buy again. All plain rules in `kitchen.js`, with no AI.
-- Shared homes: an owner sends a one-time invite link; everyone in the home sees the same orders, pantry and shopping list.
+- Home screen: what to use soon, what you can cook, and what is running low. All plain rules in `kitchen.js`, with no AI.
+- Recipes: 38 built in, plus the home's own (typed, or saved as a link). "I cooked this" records the meal and what is left, in one transaction (`log_meal`).
+- Produce photos in `img/` are edited from Fruits-360, CC BY-SA 4.0 (see `img/CREDITS.txt`); icons are Lucide (ISC); the font is Inter (OFL).
+- Shared homes: an owner sends a one-time invite link; everyone in the home sees the same orders, pantry, recipes and shopping list.
 - Gmail importer (`supabase/functions/gmail-import`) that reads Swiggy Instamart and restaurant order emails. It has no AI dependency.
 - Deterministic order rules: restaurant orders never become pantry stock; only delivered grocery quantities can be received.
 - Swiggy MCP Streamable HTTP transport helper and order-history normalizers.
