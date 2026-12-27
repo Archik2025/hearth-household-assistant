@@ -6,7 +6,8 @@ Hearth helps a household understand what it owns, what is running low, what is e
 
 ## What is in this repository now
 
-- Installable PWA prototype with local inventory, shopping list, and manual order review.
+- Installable PWA: shared pantry, order review, and shopping list, stored in Supabase per household.
+- Gmail importer (`supabase/functions/gmail-import`) that reads Swiggy Instamart and restaurant order emails. It has no AI dependency.
 - Deterministic order rules: restaurant orders never become pantry stock; only delivered grocery quantities can be received.
 - Swiggy MCP Streamable HTTP transport helper and order-history normalizers.
 - Supabase schema migration for households, invitations, accounts, orders, order lines, inventory batches, stock events, shopping, and review queue.
@@ -15,9 +16,11 @@ Hearth helps a household understand what it owns, what is running low, what is e
 
 ## Important project status
 
-The PWA currently stores demo data in the browser on one device. Shared cloud inventory is **not enabled yet**.
+Household data is stored in Supabase and protected by row-level security. "Continue with Google" signs in, connects Gmail (read-only), and scans the last 90 days for Swiggy order emails. Nothing enters the pantry until a member confirms the delivered items.
 
-Google sign-in, household creation, and encrypted Gmail/Swiggy token storage are deployed on Supabase. The Gmail connection and mailbox scan, and the Swiggy OAuth flow, are **not yet proven end-to-end** against real accounts.
+Google access lasts about an hour. After that, "Check for new orders" goes through Google again, unless the Edge Function secrets `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set, which lets the importer renew access itself.
+
+The direct Swiggy connection has server code but is not offered in the app, because it needs Swiggy's approval.
 
 Swiggy's documented read-only Instamart get_orders tool returns recent order history for the last 15 days. Swiggy Food's get_food_orders returns restaurant order history. Both require a user-authorized MCP session. Partial Instamart deliveries require review because the documented response does not provide delivered quantity per line. See [Swiggy MCP notes](docs/SWIGGY-MCP.md) and [order-history mapping](docs/SWIGGY-ORDER-HISTORY.md).
 
@@ -36,9 +39,15 @@ Open http://localhost:8000.
 Run automated tests:
 
 ```bash
-node --test src/domain/*.test.mjs src/connectors/*.test.mjs src/pwa/*.test.mjs
+node --test src/domain/*.test.mjs src/connectors/*.test.mjs src/pwa/*.test.mjs supabase/functions/gmail-import/*.test.mjs
 node --check app.js
 node --check sw.js
+```
+
+Database rules are tested on an empty scratch PostgreSQL database, never the live one:
+
+```bash
+for f in supabase/tests/scratch_setup.sql supabase/migrations/*.sql supabase/tests/order_review.sql; do psql -v ON_ERROR_STOP=1 -f "$f" || break; done
 ```
 
 ## Project documentation

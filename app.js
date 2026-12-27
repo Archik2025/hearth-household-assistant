@@ -1,197 +1,391 @@
-const KEY="hearth-local-v2";
-const $=id=>document.getElementById(id);
-const today=()=>new Date().toISOString().slice(0,10);
-const plusDays=n=>{const d=new Date();d.setDate(d.getDate()+n);return d.toISOString().slice(0,10)};
-const seed={items:[{id:1,name:"Milk",qty:1,unit:"litre",category:"Dairy",expiry:plusDays(2),location:"Fridge"},{id:2,name:"Tomatoes",qty:6,unit:"piece",category:"Produce",expiry:plusDays(3),location:"Fridge"},{id:3,name:"Toor dal",qty:1,unit:"kg",category:"Pantry",expiry:plusDays(180),location:"Pantry shelf"}],shopping:[{id:11,name:"Coriander",done:false},{id:12,name:"Dish soap",done:false}],orders:[]};
-let state;try{state=JSON.parse(localStorage.getItem(KEY))||structuredClone(seed)}catch{state=structuredClone(seed)}
-const save=()=>localStorage.setItem(KEY,JSON.stringify(state));
-const safe=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const toast=m=>{const t=$("toast");t.textContent=m;t.classList.add("show");setTimeout(()=>t.classList.remove("show"),1900)};
-const icons={Produce:"🥬",Dairy:"🥛",Pantry:"🥫",Frozen:"🧊",Household:"🧼",Other:"📦"};
-function render(){
- const items=state.items; $("stockCount").textContent=items.length;
- $("expiryCount").textContent=items.filter(x=>x.expiry&&x.expiry>=today()&&x.expiry<=plusDays(7)).length;
- const q=$("search").value.toLowerCase(),cat=$("categoryFilter").value;
- const shown=items.filter(x=>(!q||x.name.toLowerCase().includes(q))&&(!cat||x.category===cat));
- $("inventory").innerHTML=shown.length?shown.map(x=>`<article class="item"><div class="item-icon">${icons[x.category]||"📦"}</div><div class="item-main"><b>${safe(x.name)}</b><small>${safe(x.category)} · ${safe(x.location||"Location not set")}${x.expiry?" · Expires "+safe(x.expiry):" · Expiry unknown"}</small></div><span class="qty">${x.qty} ${safe(x.unit)}</span><button class="mini" data-remove="${x.id}" aria-label="Remove ${safe(x.name)}">×</button></article>`).join(""):'<div class="muted small">No items found. Add your first item above.</div>';
- $("shopping").innerHTML=state.shopping.map(x=>`<li class="${x.done?"done":""}"><input type="checkbox" data-check="${x.id}" ${x.done?"checked":""}><span>${safe(x.name)}</span><button class="mini" data-del-shopping="${x.id}">Remove</button></li>`).join("")||'<li class="muted">Your shopping list is empty.</li>';
- $("orders").innerHTML=state.orders.map(x=>`<article class="item"><div class="item-icon">${x.kind==="restaurant"?"🍽️":"🛒"}</div><div class="item-main"><b>${safe(x.name)}</b><small>${safe(x.statusLabel)} · ${safe(x.kind==="restaurant"?"Meal — not pantry stock":"Grocery review")}</small></div>${x.kind==="grocery"&&(x.status==="delivered"||x.status==="partial")?'<button class="mini" data-accept="'+x.id+'">Add stock</button>':""}<button class="mini" data-del-order="${x.id}">×</button></article>`).join("")||'<div class="muted small">No imported orders to review yet.</div>';
+// Hearth. Household data lives in Supabase; row-level security there is the authorization boundary.
+const SUPABASE_URL = "https://wvxgjkwqrjqbzdrojqoa.supabase.co";
+const SUPABASE_KEY = "sb_publishable_lcJk3K_rlrHl5aA4qYR6GA_vcKcKgco"; // Public browser key.
+const GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
+const LOCAL_KEY = "hearth-local-v2"; // Pantry kept on this device by earlier versions.
+const PENDING = "hearth_gmail_connect_pending";
+const RECENT_DAYS = 14;
+
+const $ = id => document.getElementById(id);
+const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const rupees = n => n == null ? "" : "₹" + Number(n).toLocaleString("en-IN", { maximumFractionDigits: 2 });
+const localDay = (date = new Date()) => new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+const inDays = n => { const d = new Date(); d.setDate(d.getDate() + n); return localDay(d); };
+const shortDate = value => {
+  const date = value.length === 10 ? new Date(value + "T00:00") : new Date(value);
+  return date.toLocaleDateString("en-IN", { day: "numeric", month: "short", ...(date.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) });
+};
+const amount = item => item.unit === "item" ? String(Number(item.quantity)) : `${Number(item.quantity)} ${item.unit}`;
+
+let client, user = null, home = null, gmail = null, scanning = false, editing = null;
+let pantry = [], orders = [], shopping = [];
+const drafts = new Map(); // Order line id -> { on, qty } while the member reviews an order.
+const openOrders = new Set();
+
+/* ---------- Messages ---------- */
+let toastTimer;
+function toast(message, action) {
+  $("toast").textContent = message;
+  if (action) {
+    const button = document.createElement("button");
+    button.type = "button"; button.textContent = action.label;
+    button.onclick = () => { $("toast").classList.remove("show"); action.run(); };
+    $("toast").append(button);
+  }
+  $("toast").classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => $("toast").classList.remove("show"), action ? 6000 : 2800);
 }
-$("addOpen").onclick=()=>$("itemDialog").showModal();$("closeDialog").onclick=()=>$("itemDialog").close();
-$("itemForm").onsubmit=e=>{e.preventDefault();state.items.push({id:Date.now(),name:$("itemName").value.trim(),qty:Number($("itemQty").value),unit:$("itemUnit").value.trim(),category:$("itemCategory").value,expiry:$("itemExpiry").value,location:$("itemLocation").value.trim()});save();render();e.target.reset();$("itemDialog").close();toast("Inventory updated")};
-$("search").oninput=render;$("categoryFilter").onchange=render;
-$("inventory").onclick=e=>{const id=Number(e.target.dataset.remove);if(id){state.items=state.items.filter(x=>x.id!==id);save();render();toast("Item removed")}};
-$("shoppingForm").onsubmit=e=>{e.preventDefault();state.shopping.push({id:Date.now(),name:$("shoppingName").value.trim(),done:false});$("shoppingName").value="";save();render()};
-$("shopping").onclick=e=>{const c=e.target.dataset.check,d=e.target.dataset.delShopping;if(c){const x=state.shopping.find(x=>x.id===Number(c));if(x)x.done=e.target.checked}else if(d)state.shopping=state.shopping.filter(x=>x.id!==Number(d));save();render()};
-$("orders").onclick=e=>{const accept=Number(e.target.dataset.accept),del=Number(e.target.dataset.delOrder);if(accept){const o=state.orders.find(x=>x.id===accept);if(o){state.items.push({id:Date.now(),name:o.name,qty:o.qty,unit:o.unit,category:"Other",expiry:"",location:"",source:"order-review"});state.orders=state.orders.filter(x=>x.id!==accept);toast("Delivered quantity added to stock")}}else if(del)state.orders=state.orders.filter(x=>x.id!==del);save();render()};
-let installPrompt;$("install").hidden=true;window.addEventListener("beforeinstallprompt",e=>{e.preventDefault();installPrompt=e;$("install").hidden=false});$("install").onclick=async()=>{if(installPrompt){installPrompt.prompt();await installPrompt.userChoice;installPrompt=null;$("install").hidden=true}};
-if("serviceWorker"in navigator)window.addEventListener("load",()=>navigator.serviceWorker.register("./sw.js").catch(()=>{}));
-render();
-// Supabase authentication foundation. The publishable key is intended for browser use; RLS remains the authorization boundary.
-const HEARTH_SUPABASE_URL = "https://wvxgjkwqrjqbzdrojqoa.supabase.co";
-const HEARTH_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_lcJk3K_rlrHl5aA4qYR6GA_vcKcKgco";
-(async function initHearthAuth(){
-  const statusEl=$("authStatus"), messageEl=$("authMessage"), signInBtn=$("googleSignIn");
-  const signedArea=$("signedInArea"), signedUser=$("signedInUser"), householdForm=$("householdForm");
-  const connectSwiggyBtn=$("connectSwiggy"); const connectGmailBtn=$("connectGmail"); const scanGmailBtn=$("scanGmail"); const gmailOrdersEl=$("gmailOrders"); const gmailImportStatus=$("gmailImportStatus"); let activeHouseholdId=null; let gmailConnectHandled=false;
-  if(!window.supabase?.createClient){messageEl.textContent="Sign-in could not load. Check your internet connection and refresh.";return;}
-  // Read any OAuth error before Supabase processes the URL, so a failed Google return is shown, not hidden.
-  const callbackParams=new URLSearchParams(window.location.hash.slice(1)||window.location.search);
-  const callbackError=callbackParams.get("error_description")||callbackParams.get("error");
-  const client=window.supabase.createClient(HEARTH_SUPABASE_URL,HEARTH_SUPABASE_PUBLISHABLE_KEY);
-  window.hearthSupabase=client;
-  // Register before any async household lookups so the OAuth callback session (including
-  // Google provider tokens) is captured as soon as Supabase restores it after redirect.
-  client.auth.onAuthStateChange((event,nextSession)=>{
-    if(event!=="INITIAL_SESSION")setTimeout(()=>setSignedIn(nextSession),0);
+function notice(message) { $("notice").textContent = message || ""; $("notice").hidden = !message; }
+
+// Runs one change: blocks double taps, shows failures.
+async function act(button, work) {
+  if (button?.disabled) return;
+  if (button) button.disabled = true;
+  try { notice(""); await work(); }
+  catch (error) { notice(error.message || "That didn’t work. Check your connection and try again."); scrollTo(0, 0); }
+  finally { if (button) button.disabled = false; }
+}
+const must = ({ data, error }) => { if (error) throw new Error(error.message); return data; };
+
+// Edge Functions return their reason in the response body; supabase-js only gives a generic message.
+async function callFunction(name, body) {
+  const { data, error } = await client.functions.invoke(name, { body });
+  if (!error) return data;
+  const detail = error.context?.json ? await error.context.json().catch(() => null) : null;
+  throw Object.assign(new Error(detail?.detail || detail?.error || error.message), { code: detail?.error });
+}
+
+/* ---------- Loading ---------- */
+async function loadPantry() {
+  pantry = must(await client.from("pantry_items").select("*").eq("household_id", home).order("added_at", { ascending: false }));
+  renderPantry();
+}
+async function loadOrders() {
+  // Rows without an order id are leftovers of the first importer, which also picked up newsletters.
+  orders = must(await client.from("imported_orders")
+    .select("id,order_type,status,merchant_name,total_amount,delivered_at,order_lines(id,product_name,ordered_quantity,delivered_quantity,unit_price,confidence,provider_line_id),import_reviews(id,status)")
+    .eq("household_id", home).not("provider_order_id", "is", null).order("delivered_at", { ascending: false }).limit(200));
+  for (const order of orders) order.order_lines.sort((a, b) => a.provider_line_id - b.provider_line_id);
+  renderOrders();
+}
+async function loadShopping() {
+  shopping = must(await client.from("shopping_items").select("id,name,is_done").eq("household_id", home).order("created_at"));
+  renderShopping();
+}
+async function loadGmail() {
+  gmail = must(await client.from("connected_accounts").select("account_label,status").eq("household_id", home).eq("user_id", user.id).eq("provider", "gmail").maybeSingle());
+  renderSettings();
+}
+const loadAll = () => Promise.all([loadPantry(), loadOrders(), loadShopping()]);
+const connected = () => gmail?.status === "connected";
+
+/* ---------- Pantry ---------- */
+function renderPantry() {
+  const query = $("search").value.trim().toLowerCase(), soon = inDays(7), today = localDay();
+  const expiring = item => item.expires_on && item.expires_on <= soon;
+  const shown = pantry.filter(item => !query || item.product_name.toLowerCase().includes(query))
+    .sort((a, b) => Boolean(expiring(b)) - Boolean(expiring(a)) || (expiring(a) ? a.expires_on.localeCompare(b.expires_on) : 0));
+  $("search").hidden = pantry.length < 6 && !query;
+  $("pantryList").innerHTML = shown.map(item => {
+    const expiry = !item.expires_on ? "" : item.expires_on < today ? `<small class="soon">Expired ${shortDate(item.expires_on)}</small>`
+      : `<small class="${expiring(item) ? "soon" : ""}">Expires ${shortDate(item.expires_on)}</small>`;
+    return `<li><button class="edit grow" type="button" data-edit="${item.id}" aria-label="Edit ${esc(item.product_name)}">${esc(item.product_name)}
+      <small>${item.storage_location ? esc(item.storage_location) + " · " : ""}Added ${shortDate(item.added_at)}</small>${expiry}</button>
+      <span class="amount">${esc(amount(item))}</span>
+      <button class="quiet" type="button" data-use="${item.id}" aria-label="Use one ${esc(item.product_name)}">Use 1</button></li>`;
+  }).join("") || (query ? '<li class="muted">Nothing matches that search.</li>' : "");
+
+  const waiting = toReview().length, local = localLeftovers();
+  let prompt = "";
+  if (waiting) prompt = `<div class="prompt"><span>${plural(waiting, "delivery").replace("deliverys", "deliveries")} ready to add to your pantry.</span><button class="primary" type="button" data-go="orders">Review deliveries</button></div>`;
+  else if (!pantry.length) prompt = connected()
+    ? '<div class="empty"><span>Your pantry is empty. Check your orders to fill it, or add an item yourself.</span><button class="primary" type="button" data-go="orders">Go to orders</button></div>'
+    : '<div class="empty"><span>Your pantry is empty. Connect Gmail to fill it from your Instamart deliveries, or add an item yourself.</span><button class="primary" type="button" data-connect>Connect Gmail</button></div>';
+  if (local.count) prompt += `<div class="prompt"><span>${plural(local.count, "item")} from an earlier version ${local.count === 1 ? "is" : "are"} saved only on this device.</span><button class="quiet" type="button" data-move-local>Move to your home</button></div>`;
+  $("pantryPrompt").innerHTML = prompt;
+}
+async function useItem(item, quantity) {
+  const left = Number(must(await client.rpc("consume_inventory_batch", { p_batch_id: item.id, p_quantity: quantity, p_reason: "Used", p_idempotency_key: "use:" + crypto.randomUUID() })));
+  await loadPantry();
+  if (left > 0) return toast(`${left} left`);
+  toast(`${item.product_name} finished`, { label: "Add to shopping list", run: () => act(null, () => addShopping(item.product_name)) });
+}
+function openItem(item) {
+  editing = item || null;
+  $("itemForm").reset();
+  $("itemTitle").textContent = item ? item.product_name : "Add an item";
+  $("newFields").hidden = !!item;
+  $("itemName").required = $("itemQty").required = $("itemUnit").required = !item;
+  $("itemLocation").value = item?.storage_location || ""; $("itemExpiry").value = item?.expires_on || "";
+  $("itemDialog").showModal();
+}
+async function saveItem() {
+  const location = $("itemLocation").value, expiry = $("itemExpiry").value || null;
+  if (editing) must(await client.rpc("update_inventory_batch", { p_batch_id: editing.id, p_expires_on: expiry, p_storage_location: location, p_category: editing.category }));
+  else await addManual({ name: $("itemName").value, qty: Number($("itemQty").value), unit: $("itemUnit").value, expiry, location });
+  $("itemDialog").close();
+  await loadPantry();
+  toast("Pantry updated");
+}
+const addManual = async item => must(await client.rpc("add_manual_inventory", {
+  p_household_id: home, p_product_name: item.name, p_quantity: item.qty, p_unit: item.unit || "item",
+  p_category: item.category || null, p_expires_on: item.expiry || null, p_storage_location: item.location || null,
+}));
+
+/* ---------- Items saved on this device by earlier versions ---------- */
+function localLeftovers() {
+  try {
+    const state = JSON.parse(localStorage.getItem(LOCAL_KEY)) || {};
+    // Ids 1-3 and 11-12 were sample data, not the member's own items.
+    const items = (state.items || []).filter(item => item.id > 100), list = (state.shopping || []).filter(item => item.id > 100 && !item.done);
+    return { state, items, list, count: items.length + list.length };
+  } catch { return { items: [], list: [], count: 0 }; }
+}
+async function moveLocal() {
+  const { state, items, list } = localLeftovers();
+  // Each one leaves this device only after it is saved, so a failure halfway never loses or repeats it.
+  const forget = (key, id) => { state[key] = state[key].filter(item => item.id !== id); localStorage.setItem(LOCAL_KEY, JSON.stringify(state)); };
+  try {
+    for (const item of items) { await addManual(item); forget("items", item.id); }
+    for (const item of list) { await addShopping(item.name, true); forget("shopping", item.id); }
+  } finally { await Promise.all([loadPantry(), loadShopping()]); }
+  toast("Moved to your home");
+}
+
+/* ---------- Orders ---------- */
+const reviewState = order => order.import_reviews[0]?.status || "resolved";
+const isRecent = order => Date.now() - new Date(order.delivered_at) < RECENT_DAYS * 864e5;
+const isOpen = order => order.order_type === "grocery" && order.status === "delivered" && reviewState(order) === "open";
+const toReview = () => orders.filter(order => isOpen(order) && isRecent(order));
+function draft(line) {
+  if (!drafts.has(line.id)) drafts.set(line.id, { on: true, qty: Number(line.ordered_quantity) });
+  return drafts.get(line.id);
+}
+const added = line => line.confidence === "confirmed";
+
+function orderCard(order) {
+  const open = isOpen(order), lines = order.order_lines;
+  const state = order.status === "cancelled" ? "Cancelled" : order.order_type !== "grocery" || open ? ""
+    : reviewState(order) === "dismissed" ? "Not added" : `${lines.filter(added).length} of ${lines.length} added`;
+  const rows = lines.map(line => {
+    if (!open || added(line)) return `<li><span class="grow">${esc(line.product_name)}${added(line) ? "<small>In your pantry list</small>" : ""}</span><span class="amount">${Number(added(line) ? line.delivered_quantity : line.ordered_quantity)}</span></li>`;
+    const { on, qty } = draft(line), max = Number(line.ordered_quantity);
+    return `<li><label class="line-label"><input type="checkbox" data-line="${line.id}" ${on ? "checked" : ""}><span class="grow">${esc(line.product_name)}</span></label>${max > 1
+      ? `<span class="stepper"><button type="button" data-step="-1" data-for="${line.id}" aria-label="Fewer" ${qty <= 1 ? "disabled" : ""}>−</button><output>${qty}</output><button type="button" data-step="1" data-for="${line.id}" aria-label="More" ${qty >= max ? "disabled" : ""}>+</button></span>`
+      : `<span class="amount">${qty}</span>`}</li>`;
+  }).join("");
+  const count = lines.filter(line => !added(line) && draft(line).on).length;
+  const actions = open ? `<div class="actions"><button class="primary" type="button" data-accept="${order.id}" ${count ? "" : "disabled"}>Add ${plural(count, "item")} to pantry</button><button class="quiet" type="button" data-dismiss="${order.id}">Skip this order</button></div>`
+    : order.order_type === "grocery" && order.status === "delivered" && lines.some(line => !added(line)) ? `<div class="actions"><button class="quiet" type="button" data-reopen="${order.id}">Review again</button></div>` : "";
+  const details = [shortDate(order.delivered_at), plural(lines.length, "item"), rupees(order.total_amount), state].filter(Boolean).join(" · ");
+  return `<details class="order" data-order="${order.id}" ${openOrders.has(order.id) ? "open" : ""}><summary><span class="grow"><b>${esc(order.order_type === "grocery" ? "Instamart" : order.merchant_name || "Restaurant")}</b><small>${esc(details)}</small></span></summary><ul class="list">${rows}</ul>${actions}</details>`;
+}
+function renderOrders() {
+  const review = toReview(), groceries = orders.filter(order => order.order_type === "grocery");
+  const older = groceries.filter(order => isOpen(order) && !isRecent(order)), finished = groceries.filter(order => !isOpen(order));
+  const meals = orders.filter(order => order.order_type === "restaurant");
+  const group = (key, title, list, extra = "") => list.length ? `<details class="group" data-order="${key}" ${openOrders.has(key) ? "open" : ""}><summary><span>${title} (${list.length})</span></summary>${extra}${list.map(orderCard).join("")}</details>` : "";
+  const top = review.length ? `<p class="muted">Untick anything that didn’t arrive or doesn’t belong in the pantry.</p>${review.map(orderCard).join("")}`
+    : !connected() ? '<div class="empty"><span>Connect Gmail and Hearth will list your Swiggy orders here, item by item.</span><button class="primary" type="button" data-connect>Connect Gmail</button></div>'
+    : scanning && !orders.length ? "" : `<div class="empty">${orders.length ? "You’re all caught up. New deliveries will appear here." : "No Swiggy orders found in the last 90 days."}</div>`;
+  $("ordersList").innerHTML = top
+    + group("older", "Older deliveries", older, '<p class="muted small">Delivered more than two weeks ago, so they may be used up already.</p>')
+    + group("finished", "Reviewed", finished) + group("meals", "Restaurant meals", meals, '<p class="muted small">Meals are kept as history and never go into the pantry.</p>');
+  $("ordersBadge").textContent = review.length; $("ordersBadge").hidden = !review.length;
+  $("checkOrders").hidden = !connected();
+  renderPantry();
+}
+async function acceptOrder(id) {
+  const order = orders.find(o => o.id === id);
+  const lines = order.order_lines.filter(line => !added(line) && draft(line).on).map(line => ({ line_id: line.id, quantity: draft(line).qty }));
+  const count = must(await client.rpc("accept_order_lines", { p_order_id: id, p_lines: lines }));
+  openOrders.delete(id);
+  await Promise.all([loadPantry(), loadOrders()]);
+  toast(`${plural(count, "item")} added`, { label: "See pantry", run: () => showTab("pantry") });
+}
+async function setReview(id, status) {
+  const review = orders.find(o => o.id === id).import_reviews[0];
+  must(await client.from("import_reviews").update({ status, resolved_at: status === "open" ? null : new Date().toISOString() }).eq("id", review.id));
+  openOrders[status === "open" ? "add" : "delete"](id);
+  await loadOrders();
+}
+// quiet: an automatic check. It never sends the member to Google.
+async function scan(quiet) {
+  if (scanning) return;
+  scanning = true; $("checkOrders").disabled = true; $("scanStatus").textContent = "Reading your Swiggy order emails…";
+  try {
+    const result = await callFunction("gmail-import", { household_id: home });
+    localStorage.setItem("hearth_last_scan", String(Date.now()));
+    scanning = false;
+    await loadOrders();
+    const problems = result.unreadable + result.failed;
+    $("scanStatus").textContent = (result.imported ? `${plural(result.imported, "new order")} found.` : "No new orders.")
+      + (problems ? ` ${plural(problems, "email")} couldn’t be read.` : "");
+    if (!openOrders.size && toReview()[0]) { openOrders.add(toReview()[0].id); renderOrders(); }
+  } catch (error) {
+    $("scanStatus").textContent = "";
+    if (error.code === "gmail_token_expired") {
+      if (!quiet) return startGoogle(true);
+      $("scanStatus").textContent = "Tap “Check for new orders” to look for recent deliveries.";
+    } else if (error.code === "gmail_not_connected") { await loadGmail(); }
+    else if (!quiet) throw error;
+    else $("scanStatus").textContent = "Couldn’t check your email just now.";
+  } finally { scanning = false; $("checkOrders").disabled = false; renderOrders(); }
+}
+
+/* ---------- Shopping ---------- */
+function renderShopping() {
+  $("shoppingList").innerHTML = shopping.map(item => `<li class="${item.is_done ? "done" : ""}"><label class="line-label"><input type="checkbox" data-tick="${item.id}" ${item.is_done ? "checked" : ""}><span class="grow">${esc(item.name)}</span></label><button class="quiet" type="button" data-remove="${item.id}" aria-label="Remove ${esc(item.name)}">Remove</button></li>`).join("")
+    || '<li class="muted">Nothing to buy right now.</li>';
+  $("clearDone").hidden = !shopping.some(item => item.is_done);
+}
+async function addShopping(name, silent) {
+  name = name.trim().slice(0, 200);
+  if (!name) return;
+  must(await client.from("shopping_items").insert({ household_id: home, name, added_by: user.id }));
+  await loadShopping();
+  if (!silent) toast("Added to shopping list");
+}
+
+/* ---------- Settings, tabs ---------- */
+function renderSettings() {
+  $("accountEmail").textContent = user?.email || "";
+  $("gmailState").textContent = connected() ? `Reading Swiggy orders from ${gmail.account_label}` : "Not connected";
+  $("gmailButton").textContent = connected() ? "Reconnect" : "Connect";
+}
+function showTab(name) {
+  sessionStorage.setItem("hearth_tab", name);
+  for (const tab of document.querySelectorAll(".tab")) tab.hidden = tab.id !== name;
+  for (const button of $("tabs").children) button.dataset.tab === name ? button.setAttribute("aria-current", "page") : button.removeAttribute("aria-current");
+  scrollTo(0, 0);
+}
+function showSignedOut() {
+  $("loading").hidden = true; $("tabs").hidden = true; $("welcome").hidden = false;
+  for (const tab of document.querySelectorAll(".tab")) tab.hidden = true;
+}
+
+/* ---------- Google sign-in and Gmail permission (one step) ---------- */
+async function startGoogle(withGmail) {
+  const options = { redirectTo: location.origin + location.pathname };
+  if (withGmail) {
+    sessionStorage.setItem(PENDING, "1");
+    // Google hands out a long-lived grant only with "consent"; after the first time, skip that screen.
+    options.scopes = GMAIL_SCOPE;
+    options.queryParams = { access_type: "offline", include_granted_scopes: "true", ...(localStorage.getItem("hearth_gmail_granted") ? {} : { prompt: "consent" }) };
+  } else sessionStorage.removeItem(PENDING);
+  const { error } = await client.auth.signInWithOAuth({ provider: "google", options });
+  if (error) { sessionStorage.removeItem(PENDING); throw error; }
+}
+async function finishGmail(session) {
+  if (sessionStorage.getItem(PENDING) !== "1") return false;
+  sessionStorage.removeItem(PENDING);
+  showTab("orders");
+  $("scanStatus").textContent = "Connecting Gmail…";
+  try {
+    if (!session.provider_token) throw new Error("Google didn’t return access to Gmail. Try connecting again.");
+    await callFunction("gmail-connect", { household_id: home, access_token: session.provider_token, refresh_token: session.provider_refresh_token, expires_in: 3600 });
+    localStorage.setItem("hearth_gmail_granted", "1");
+    await loadGmail();
+    return true;
+  } catch (error) {
+    $("scanStatus").textContent = "";
+    localStorage.removeItem("hearth_gmail_granted");
+    notice(error.code === "gmail_read_access_not_confirmed" ? "You’re signed in, but Gmail wasn’t connected. On Google’s screen, tick the box that lets Hearth read your email." : "Gmail wasn’t connected: " + error.message);
+    return false;
+  }
+}
+
+/* ---------- Session ---------- */
+// Supabase reports the same sign-in more than once. Handle them one at a time and ignore repeats.
+let queue = Promise.resolve();
+const onSession = session => queue = queue.then(() => applySession(session)).catch(error => {
+  user = home = null;
+  $("loading").hidden = true;
+  notice("Your home couldn’t be loaded. Check your connection and refresh. (" + error.message + ")");
+});
+async function applySession(session) {
+  if (!session) {
+    user = home = gmail = null; pantry = []; orders = []; shopping = []; drafts.clear(); openOrders.clear();
+    return showSignedOut();
+  }
+  if (user?.id === session.user.id) return;
+  user = session.user;
+  $("welcome").hidden = true; $("loading").hidden = false;
+  home = must(await client.rpc("ensure_household"));
+  await loadGmail();
+  await loadAll();
+  $("loading").hidden = true; $("tabs").hidden = false;
+  const saved = sessionStorage.getItem("hearth_tab");
+  showTab(["pantry", "orders", "shopping", "settings"].includes(saved) ? saved : "pantry");
+  const justConnected = await finishGmail(session);
+  const stale = Date.now() - Number(localStorage.getItem("hearth_last_scan") || 0) > 30 * 60000;
+  if (justConnected || (connected() && stale)) scan(!justConnected).catch(error => notice(error.message));
+}
+
+/* ---------- Events ---------- */
+const onClick = (id, handler) => $(id).addEventListener("click", event => act(event.currentTarget, () => handler(event)));
+function delegate(id, type, handlers) {
+  $(id).addEventListener(type, event => {
+    for (const [name, handler] of Object.entries(handlers)) {
+      const target = event.target.closest(`[data-${name}]`);
+      if (target) return act(type === "click" ? target : null, () => handler(target));
+    }
   });
-  // The redirect delivers the session twice (SIGNED_IN and getSession). Handle one at a time and skip
-  // repeats, otherwise two households are created and status messages overwrite each other.
-  let sessionQueue=Promise.resolve(),readyUserId=null;
-  const setSignedIn=session=>sessionQueue=sessionQueue.then(()=>applySession(session)).catch(()=>{messageEl.textContent="Something went wrong while loading your home. Please refresh.";});
-  const applySession=async session=>{
-    const user=session?.user;
-    if(user&&user.id===readyUserId)return;
-    readyUserId=null;activeHouseholdId=null;
-    if(!user){
-      gmailOrdersEl.innerHTML="";connectGmailBtn.textContent="Connect Gmail";connectGmailBtn.disabled=false;scanGmailBtn.disabled=true;connectSwiggyBtn.disabled=true;
-      gmailImportStatus.textContent="Connect Gmail, then scan for Swiggy Instamart order emails. Nothing is added to stock until reviewed.";
-      $("householdLabel").textContent="Your home";
-    }
-    statusEl.textContent=user?"Signed in":"Not signed in";
-    messageEl.textContent=user?"You are signed in. Create a household to set up your shared home.":"Sign in with Google, then create a shared home.";
-    signInBtn.hidden=!!user; signedArea.hidden=!user;
-    if(user){
-      signedUser.textContent="Signed in as "+(user.email||user.user_metadata?.full_name||"Google account");
-      const {data:members,error}=await client.from("household_members").select("household_id,role").eq("user_id",user.id).order("joined_at");
-      if(error){messageEl.textContent="Signed in, but household lookup failed. Please refresh or try again.";return;}
-      let homes=[];
-      if(members?.length){
-        const ids=members.map(x=>x.household_id);
-        const {data,error:homesError}=await client.from("households").select("id,name").in("id",ids).order("created_at");
-        if(homesError||!data?.length){messageEl.textContent="Signed in, but your home could not be loaded. Please refresh or try again.";return;}
-        homes=data;
-      }
-      if(!homes.length){
-        const {data:newHomeId,error:createError}=await client.rpc("create_household",{household_name:"My Home"});
-        if(createError){
-          messageEl.textContent="You're signed in, but Hearth couldn't create My Home automatically. You can retry or create it below.";
-          householdForm.hidden=false;
-          return;
-        }
-        const {data:newHome,error:homeError}=await client.from("households").select("id,name").eq("id",newHomeId).single();
-        if(homeError||!newHome){
-          messageEl.textContent="Your home was created, but Hearth couldn't load it. Please refresh.";
-          return;
-        }
-        homes=[newHome];
-      }
-      activeHouseholdId=homes[0].id;readyUserId=user.id;
-      messageEl.textContent="Welcome home. Your household is ready.";
-      $("householdLabel").textContent=homes[0].name;
-      householdForm.hidden=true;
-      if(connectSwiggyBtn)connectSwiggyBtn.disabled=false;
-      if(connectGmailBtn){const {data:gmailAccount}=await client.from("connected_accounts").select("account_label,status").eq("household_id",activeHouseholdId).eq("user_id",user.id).eq("provider","gmail").maybeSingle();if(gmailAccount?.status==="connected"){connectGmailBtn.textContent="Gmail connected";connectGmailBtn.disabled=true;if(scanGmailBtn)scanGmailBtn.disabled=false;await loadImportedGmailOrders();}else{connectGmailBtn.textContent="Connect Gmail";connectGmailBtn.disabled=false;if(scanGmailBtn)scanGmailBtn.disabled=true;}}
-      await finishGmailConnection(session);
-    }
-  };
-  // supabase-js hides the function's JSON error body behind a generic message; read the real reason.
-  async function functionError(data,error,fallback){
-    let body=data;
-    if(error?.context?.json)body=await error.context.json().catch(()=>null);
-    return new Error(body?.detail||body?.error||error?.message||fallback);
-  }
-  async function finishGmailConnection(session){
-    if(sessionStorage.getItem("hearth_gmail_connect_pending")!=="1"||gmailConnectHandled||!activeHouseholdId)return;
-    gmailConnectHandled=true;
-    if(!session?.provider_token){
-      messageEl.textContent="Google sign-in completed, but Supabase did not return the Gmail provider access token. Your household sign-in is still active; click Reconnect Gmail to retry the separate mailbox permission.";
-      connectGmailBtn.disabled=false;connectGmailBtn.textContent="Reconnect Gmail";
-      sessionStorage.removeItem("hearth_gmail_connect_pending");
-      return;
-    }
-    connectGmailBtn.disabled=true;connectGmailBtn.textContent="Securing Gmail connection…";
-    try{
-      const {data,error}=await client.functions.invoke("gmail-connect",{body:{
-        household_id:activeHouseholdId,
-        access_token:session.provider_token,
-        refresh_token:session.provider_refresh_token,
-        expires_in:session.expires_in
-      }});
-      if(error||!data?.connected)throw await functionError(data,error,"Could not save Gmail connection");
-      connectGmailBtn.textContent="Gmail connected";
-      connectGmailBtn.disabled=true;
-      if(scanGmailBtn)scanGmailBtn.disabled=false;
-      messageEl.textContent="Gmail is connected for read-only access ("+data.email+")."+(data.refresh_available?"":" This authorization may need reconnecting when its access token expires.");
-      gmailImportStatus.textContent="Gmail connected. Tap Scan Gmail orders to search for Swiggy and Instamart emails.";
-      await loadImportedGmailOrders();
-      toast("Gmail connected");
-    }catch(err){
-      connectGmailBtn.disabled=false;connectGmailBtn.textContent="Reconnect Gmail";
-      messageEl.textContent="Gmail connection could not be completed: "+(err.message||"Please try again.");
-    }finally{
-      sessionStorage.removeItem("hearth_gmail_connect_pending");
-    }
-  }
-  async function loadImportedGmailOrders(){
-    if(!activeHouseholdId||!gmailOrdersEl)return;
-    const {data,error}=await client.from("imported_orders").select("id,order_type,status,ordered_at,provider_order_id,order_lines(product_name,ordered_quantity,unit,line_status)").eq("household_id",activeHouseholdId).eq("provider","gmail").order("ordered_at",{ascending:false}).limit(100);
-    if(error){gmailImportStatus.textContent="Could not load imported Gmail orders: "+error.message;return;}
-    if(!data?.length){gmailOrdersEl.innerHTML="";gmailImportStatus.textContent="No matching Swiggy emails imported yet. Tap Scan Gmail orders to search your mailbox.";return;}
-    gmailOrdersEl.innerHTML=data.map(o=>'<article class="item"><div class="item-icon">'+(o.order_type==="grocery"?"🛒":"🍽️")+'</div><div class="item-main"><b>'+(o.order_type==="grocery"?"Swiggy Instamart grocery":"Swiggy restaurant order")+'</b><small>'+safe(o.status.replaceAll("_"," "))+' · '+(o.ordered_at?new Date(o.ordered_at).toLocaleDateString():"Date unknown")+' · '+(o.order_lines?.length||0)+' item lines</small><small>'+(o.order_lines||[]).map(x=>safe(x.product_name)+" · "+x.ordered_quantity+" "+safe(x.unit||"")).join("; ")+'</small></div></article>').join("");
-    gmailImportStatus.textContent=data.length+" Gmail order email(s) found. Check details before adding delivered groceries to stock.";
-  }
-  if(scanGmailBtn){
-    scanGmailBtn.addEventListener("click",async()=>{
-      if(!activeHouseholdId)return;
-      scanGmailBtn.disabled=true;scanGmailBtn.textContent="Scanning mailbox…";gmailImportStatus.textContent="Searching Gmail for Swiggy and Instamart emails. This may take a little while.";
-      try{
-        const {data,error}=await client.functions.invoke("gmail-import",{body:{household_id:activeHouseholdId}});
-        if(error||!data?.ok)throw await functionError(data,error,"Gmail scan failed");
-        gmailImportStatus.textContent="Scan complete: "+data.scanned+" messages checked, "+data.imported+" new orders imported, "+data.duplicates+" duplicates skipped, "+data.skipped+" skipped.";
-        await loadImportedGmailOrders();toast("Gmail scan complete");
-      }catch(err){gmailImportStatus.textContent="Gmail scan failed: "+(err.message||"Please reconnect Gmail and try again.");}
-      finally{scanGmailBtn.disabled=false;scanGmailBtn.textContent="Scan Gmail orders";}
-    });
-  }
-  if(connectGmailBtn){
-    connectGmailBtn.addEventListener("click",async()=>{
-      if(!activeHouseholdId){messageEl.textContent="Sign in first; Hearth will create My Home automatically.";return;}
-      connectGmailBtn.disabled=true;connectGmailBtn.textContent="Opening Google…";
-      sessionStorage.setItem("hearth_gmail_connect_pending","1");
-      const redirectTo=window.location.origin+window.location.pathname;
-      const {error}=await client.auth.signInWithOAuth({provider:"google",options:{
-        scopes:"https://www.googleapis.com/auth/gmail.readonly",
-        queryParams:{access_type:"offline",prompt:"consent",include_granted_scopes:"true"},
-        redirectTo
-      }});
-      if(error){
-        messageEl.textContent="Could not start Gmail authorization: "+error.message;
-        sessionStorage.removeItem("hearth_gmail_connect_pending");
-        connectGmailBtn.disabled=false;connectGmailBtn.textContent="Connect Gmail";
-      }
-    });
-  }
-  signInBtn.addEventListener("click",async()=>{
-    signInBtn.disabled=true;signInBtn.textContent="Opening Google…";
-    const {error}=await client.auth.signInWithOAuth({provider:"google",options:{redirectTo:window.location.href}});
-    if(error){toast("Google sign-in is not configured yet");messageEl.textContent=error.message;signInBtn.disabled=false;signInBtn.textContent="Continue with Google";}
+}
+const orderLine = id => orders.flatMap(order => order.order_lines).find(line => line.id === id);
+const pantryItem = id => pantry.find(item => item.id === id);
+
+function wire() {
+  onClick("signInGmail", () => startGoogle(true));
+  onClick("signInOnly", () => startGoogle(false));
+  onClick("signOut", async () => { const { error } = await client.auth.signOut({ scope: "local" }); if (error) throw error; localStorage.removeItem("hearth_last_scan"); sessionStorage.removeItem("hearth_tab"); });
+  onClick("gmailButton", () => startGoogle(true));
+  onClick("checkOrders", () => scan(false));
+  onClick("addItem", () => openItem());
+  onClick("closeDialog", () => $("itemDialog").close());
+  onClick("clearDone", async () => { must(await client.from("shopping_items").delete().eq("household_id", home).eq("is_done", true)); await loadShopping(); });
+  $("search").addEventListener("input", renderPantry);
+  $("itemForm").addEventListener("submit", event => { event.preventDefault(); act(event.submitter, saveItem).then(() => { if (!$("notice").hidden) $("itemDialog").close(); }); });
+  $("shoppingForm").addEventListener("submit", event => { event.preventDefault(); act(event.submitter, async () => { await addShopping($("shoppingName").value, true); $("shoppingName").value = ""; }); });
+  delegate("tabs", "click", { tab: button => showTab(button.dataset.tab) });
+  delegate("pantryPrompt", "click", { go: button => showTab(button.dataset.go), connect: () => startGoogle(true), "move-local": moveLocal });
+  delegate("pantryList", "click", {
+    use: button => { const item = pantryItem(button.dataset.use); return useItem(item, Math.min(1, Number(item.quantity))); },
+    edit: button => openItem(pantryItem(button.dataset.edit)),
   });
-  householdForm.addEventListener("submit",async e=>{
-    e.preventDefault();const name=$("householdName").value.trim();if(!name)return;
-    const {data,error}=await client.rpc("create_household",{household_name:name});
-    if(error){messageEl.textContent="Could not create household: "+error.message;return;}
-    $("householdName").value="";const {data:home}=await client.from("households").select("id,name").eq("id",data).single();if(home){activeHouseholdId=home.id;$("householdLabel").textContent=home.name;householdForm.hidden=true;messageEl.textContent="Your household is ready. You can connect Swiggy Instamart once provider access is approved."; if(connectSwiggyBtn)connectSwiggyBtn.disabled=false;}toast("Household created");
+  delegate("ordersList", "click", {
+    connect: () => startGoogle(true),
+    accept: button => acceptOrder(button.dataset.accept),
+    dismiss: button => setReview(button.dataset.dismiss, "dismissed"),
+    reopen: button => setReview(button.dataset.reopen, "open"),
+    step: button => { draft(orderLine(button.dataset.for)).qty += Number(button.dataset.step); renderOrders(); },
   });
-  $("signOut").addEventListener("click",async()=>{const {error}=await client.auth.signOut();if(error)toast("Could not sign out");});
-  if(connectSwiggyBtn){connectSwiggyBtn.addEventListener("click",async()=>{if(!activeHouseholdId){toast("Create a household first");return;}connectSwiggyBtn.disabled=true;connectSwiggyBtn.textContent="Starting secure connection…";try{const {data,error}=await client.functions.invoke("swiggy-oauth-start",{body:{household_id:activeHouseholdId}});if(error||!data?.authorization_url)throw new Error(data?.error||error?.message||"Could not start Swiggy authorization");window.location.assign(data.authorization_url);}catch(err){messageEl.textContent="Swiggy connection could not start: "+(err.message||"Please try again later.");connectSwiggyBtn.disabled=false;connectSwiggyBtn.textContent="Connect Swiggy Instamart";}});}
-  const params=new URLSearchParams(window.location.search);if(params.get("swiggy")==="connected"){toast("Swiggy account connected");history.replaceState({},document.title,window.location.pathname);}else if(params.get("swiggy")==="denied"){toast("Swiggy authorization was cancelled");history.replaceState({},document.title,window.location.pathname);}
-  const {data:{session}}=await client.auth.getSession();
-  if(callbackError){
-    // Do not let a leftover session from before the failed attempt look like a new Gmail grant.
-    sessionStorage.removeItem("hearth_gmail_connect_pending");
-    history.replaceState({},document.title,window.location.pathname);
-  }
-  await setSignedIn(session);
-  if(callbackError)messageEl.textContent="Google did not complete the connection: "+callbackError;
-})();
+  delegate("ordersList", "change", { line: box => { draft(orderLine(box.dataset.line)).on = box.checked; renderOrders(); } });
+  $("ordersList").addEventListener("toggle", event => { const key = event.target.dataset?.order; if (key && event.target.isConnected) openOrders[event.target.open ? "add" : "delete"](key); }, true);
+  delegate("shoppingList", "change", { tick: async box => { must(await client.from("shopping_items").update({ is_done: box.checked }).eq("id", box.dataset.tick)); await loadShopping(); } });
+  delegate("shoppingList", "click", { remove: async button => { must(await client.from("shopping_items").delete().eq("id", button.dataset.remove)); await loadShopping(); } });
+  // Pick up changes made by others in the household when the app comes back into view.
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && home && !scanning && !$("tabs").hidden) loadAll().catch(() => {}); });
+
+  let installPrompt;
+  addEventListener("beforeinstallprompt", event => { event.preventDefault(); installPrompt = event; $("install").hidden = false; });
+  $("install").addEventListener("click", async () => { installPrompt?.prompt(); await installPrompt?.userChoice; $("install").hidden = true; });
+}
+
+async function start() {
+  if ("serviceWorker" in navigator) addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(() => {}));
+  wire();
+  if (!window.supabase?.createClient) { $("loading").hidden = true; return notice("Hearth couldn’t load. Check your internet connection and refresh."); }
+  // Read a failed Google return before Supabase processes the address, so it can be shown.
+  const params = new URLSearchParams(location.hash.slice(1) || location.search);
+  const failed = params.get("error_description") || params.get("error");
+  client = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+  client.auth.onAuthStateChange((event, session) => { if (event !== "INITIAL_SESSION") setTimeout(() => onSession(session), 0); });
+  const { data: { session } } = await client.auth.getSession();
+  if (failed) { sessionStorage.removeItem(PENDING); history.replaceState({}, "", location.pathname); }
+  await onSession(session);
+  if (failed) notice("Google sign-in didn’t finish: " + failed);
+}
+start();

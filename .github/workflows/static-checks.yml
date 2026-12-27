@@ -17,7 +17,7 @@ jobs:
           node --check app.js
           node --check sw.js
       - name: Run domain and connector tests
-        run: node --test src/domain/*.test.mjs src/connectors/*.test.mjs src/pwa/*.test.mjs
+        run: node --test src/domain/*.test.mjs src/connectors/*.test.mjs src/pwa/*.test.mjs supabase/functions/gmail-import/*.test.mjs
       - name: Check required PWA and schema files
         run: |
           test -f index.html

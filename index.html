@@ -2,24 +2,74 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#f7f7f2"><meta name="description" content="Hearth household inventory and shopping assistant">
+<meta name="theme-color" content="#f7f7f2"><meta name="description" content="Hearth household pantry and shopping assistant">
 <link rel="manifest" href="./manifest.webmanifest"><link rel="icon" href="./icons/icon.svg"><link rel="stylesheet" href="./styles.css">
 <title>Hearth — Household Assistant</title>
 </head>
 <body>
 <div class="app">
-<header><a class="brand" href="#"><span class="mark">h</span> hearth<span class="dot">.</span></a><span class="household" id="householdLabel">Your home</span><button id="install" hidden aria-label="Install Hearth">Install</button></header>
+<header>
+  <span class="brand"><span class="mark">h</span> hearth<span class="dot">.</span></span>
+  <button id="install" class="quiet" type="button" hidden>Install</button>
+</header>
 <main>
-<section class="welcome"><div><p class="eyebrow">YOUR HOUSEHOLD</p><h1>Good to have you home.</h1><p class="muted small">A clear view of what’s in your kitchen.</p></div><div class="quick-stats"><span><b id="stockCount">0</b> items</span><i></i><span><b id="expiryCount">0</b> expiring soon</span></div></section>
-<section class="panel auth-panel" id="accountPanel"><div class="section-title"><div><p class="eyebrow">ACCOUNT</p><h2>Household access</h2></div><span class="tag" id="authStatus">Not signed in</span></div><p class="muted small" id="authMessage">Sign in with Google to create or access your household.</p><button class="primary" id="googleSignIn" type="button">Continue with Google</button><div id="signedInArea" hidden><p class="small" id="signedInUser"></p><form id="householdForm" class="inline"><input id="householdName" maxlength="80" placeholder="Household name" required><button class="primary">Create home</button></form><button class="mini" id="signOut" type="button">Sign out</button></div></section>
-<section class="panel" id="inventorySection"><div class="section-title"><div><p class="eyebrow">WHAT YOU HAVE</p><h2>Inventory</h2></div><button class="primary" id="addOpen">+ Add item</button></div><div class="toolbar"><input id="search" type="search" placeholder="Find an item"><select id="categoryFilter"><option value="">All</option><option>Produce</option><option>Dairy</option><option>Pantry</option><option>Frozen</option><option>Household</option><option>Other</option></select></div><div id="inventory" class="items"></div></section>
-<section class="panel" id="shoppingSection"><div class="section-title"><div><p class="eyebrow">NEXT SHOP</p><h2>Shopping list</h2></div></div><form id="shoppingForm" class="inline"><input id="shoppingName" required placeholder="Add an item"><button class="primary">Add</button></form><ul id="shopping" class="shopping"></ul></section>
-<section class="panel" id="connections"><div class="section-title"><div><p class="eyebrow">AUTOMATIC IMPORTS</p><h2>Connect your orders</h2></div></div><article class="source-row"><div class="source-icon gmail-icon">G</div><div class="source-copy"><b>Google Gmail</b><small>First up · Find Swiggy order emails and turn delivered groceries into a review list.</small></div><button class="mini" id="connectGmail" type="button">Connect Gmail</button><button class="mini" id="scanGmail" type="button" disabled>Scan Gmail orders</button></article><article class="source-row"><div class="source-icon swiggy-icon">S</div><div class="source-copy"><b>Swiggy Instamart</b><small>Parallel track · Structured order details through official MCP access.</small></div><button class="mini" id="connectSwiggy" type="button" disabled>Not ready</button></article><p class="muted small source-foot">Restaurant orders stay in meal history. Only confirmed delivered groceries become pantry stock. Hearth will ask you to review uncertain quantities instead of making you enter every item again.</p></section>
-<section class="panel" id="reviewSection"><div class="section-title"><div><p class="eyebrow">CHECK BEFORE ADDING</p><h2>Order review</h2></div></div><div id="orders" class="items"></div><div id="gmailOrders" class="items"></div><p class="muted small" id="gmailImportStatus">Connect Gmail, then scan for Swiggy Instamart order emails. Nothing is added to stock until reviewed.</p></section>
-<p class="footnote">Your pantry and shopping list are currently saved on this device. Shared cloud inventory and automatic imports are still being built.</p>
+  <div id="notice" class="notice" role="alert" hidden></div>
+
+  <section id="loading" class="center muted">Opening your home…</section>
+
+  <section id="welcome" class="welcome" hidden>
+    <h1>Know what’s in your kitchen, without typing it in.</h1>
+    <p>Hearth reads your Swiggy Instamart delivery emails, lists what arrived, and keeps your pantry up to date.</p>
+    <button class="primary wide" id="signInGmail" type="button">Continue with Google</button>
+    <p class="muted small">Google will ask to let Hearth read your email. Hearth only looks for Swiggy order emails, and it can’t send, change or delete anything.</p>
+    <button class="quiet" id="signInOnly" type="button">Sign in without connecting Gmail</button>
+  </section>
+
+  <section id="pantry" class="tab" hidden>
+    <div class="title"><h1>Pantry</h1><button class="primary" id="addItem" type="button">Add item</button></div>
+    <div id="pantryPrompt"></div>
+    <input id="search" type="search" placeholder="Search your pantry" aria-label="Search your pantry" hidden>
+    <ul id="pantryList" class="list"></ul>
+  </section>
+
+  <section id="orders" class="tab" hidden>
+    <div class="title"><h1>Orders</h1><button class="primary" id="checkOrders" type="button">Check for new orders</button></div>
+    <p id="scanStatus" class="muted small" role="status"></p>
+    <div id="ordersList"></div>
+  </section>
+
+  <section id="shopping" class="tab" hidden>
+    <div class="title"><h1>Shopping list</h1><button class="quiet" id="clearDone" type="button" hidden>Clear ticked</button></div>
+    <form id="shoppingForm" class="inline"><input id="shoppingName" required maxlength="80" placeholder="Add something to buy" aria-label="Add something to buy"><button class="primary">Add</button></form>
+    <ul id="shoppingList" class="list"></ul>
+  </section>
+
+  <section id="settings" class="tab" hidden>
+    <div class="title"><h1>Settings</h1></div>
+    <div class="setting"><div><b>Account</b><small id="accountEmail"></small></div><button class="quiet" id="signOut" type="button">Sign out</button></div>
+    <div class="setting"><div><b>Gmail orders</b><small id="gmailState"></small></div><button class="quiet" id="gmailButton" type="button">Connect</button></div>
+    <div class="setting"><div><b>Swiggy direct connection</b><small id="swiggyState">Not available yet: it needs Swiggy’s approval. Your orders arrive through Gmail.</small></div></div>
+  </section>
 </main>
-<dialog id="itemDialog"><form id="itemForm"><div class="dialog-head"><h2>Add an item</h2><button type="button" id="closeDialog" class="close">×</button></div><label>Item name<input id="itemName" required maxlength="80" placeholder="e.g. Tomatoes"></label><div class="two"><label>Quantity<input id="itemQty" type="number" min="0.001" step="0.001" required value="1"></label><label>Unit<input id="itemUnit" required value="piece"></label></div><div class="two"><label>Category<select id="itemCategory"><option>Produce</option><option>Dairy</option><option>Pantry</option><option>Frozen</option><option>Household</option><option>Other</option></select></label><label>Expiry date<input id="itemExpiry" type="date"></label></div><label>Storage location<input id="itemLocation" maxlength="60" placeholder="Fridge, pantry shelf…"></label><button class="primary">Save item</button></form></dialog>
-<nav><a href="#inventorySection" class="active">⌂<small>Home</small></a><a href="#inventorySection">▦<small>Pantry</small></a><a href="#shoppingSection">☷<small>Shopping</small></a><a href="#connections">↻<small>Connect</small></a></nav>
+
+<nav id="tabs" aria-label="Main" hidden>
+  <button type="button" data-tab="pantry">Pantry</button>
+  <button type="button" data-tab="orders">Orders<span id="ordersBadge" class="badge" hidden></span></button>
+  <button type="button" data-tab="shopping">Shopping</button>
+  <button type="button" data-tab="settings">Settings</button>
+</nav>
+
+<dialog id="itemDialog"><form id="itemForm" method="dialog">
+  <div class="title"><h2 id="itemTitle">Add an item</h2><button type="button" id="closeDialog" class="quiet" aria-label="Close">Close</button></div>
+  <div id="newFields">
+    <label>Name<input id="itemName" maxlength="80" placeholder="Tomatoes"></label>
+    <div class="two"><label>Quantity<input id="itemQty" type="number" min="0.001" step="any" value="1"></label><label>Unit<input id="itemUnit" maxlength="20" value="item"></label></div>
+  </div>
+  <label>Where it’s kept<input id="itemLocation" maxlength="60" placeholder="Fridge, pantry shelf…"></label>
+  <label>Expiry date, if you know it<input id="itemExpiry" type="date"></label>
+  <button class="primary wide">Save</button>
+</form></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
-</div><script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script><script src="./app.js"></script>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script><script src="./app.js"></script>
 </body></html>
