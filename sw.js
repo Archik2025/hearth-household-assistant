@@ -1,1 +1,58 @@
-const CACHE="hearth-shell-v13";const BASE="/hearth-household-assistant/";const FILES=[BASE,BASE+"index.html",BASE+"styles.css",BASE+"app.js",BASE+"manifest.webmanifest",BASE+"icons/icon.svg"];self.addEventListener("install",e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(FILES)).then(()=>self.skipWaiting()))));self.addEventListener("activate",e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));self.addEventListener("fetch",e=>{if(e.request.method!=="GET")return;e.respondWith(caches.match(e.request).then(hit=>hit||fetch(e.request).then(r=>{if(r.ok){const copy=r.clone();caches.open(CACHE).then(c=>c.put(e.request,copy))}return r}).catch(()=>caches.match(BASE))))});
+// Hearth app-shell worker. Rules:
+// - Only the shell files below are handled. Supabase, Google and every other request goes
+//   straight to the network and is never cached (it can hold private household data).
+// - Network first, cache only as an offline fallback, so a deploy never leaves an old app running.
+const VERSION = 14;
+const CACHE = "hearth-shell-v" + VERSION;
+const BASE = "/hearth-household-assistant/";
+const FILES = [BASE, BASE + "index.html", BASE + "styles.css", BASE + "app.js", BASE + "manifest.webmanifest", BASE + "icons/icon.svg"];
+
+self.addEventListener("install", event => {
+  event.waitUntil((async () => {
+    const cache = await caches.open(CACHE);
+    await cache.addAll(FILES.map(url => new Request(url, { cache: "reload" })));
+    await self.skipWaiting();
+  })());
+});
+
+self.addEventListener("activate", event => {
+  event.waitUntil((async () => {
+    const old = (await caches.keys()).filter(key => key.startsWith("hearth-shell-") && key !== CACHE);
+    await Promise.all(old.map(key => caches.delete(key)));
+    await self.clients.claim();
+    // Workers before v14 were cache-first and pinned browsers to an old app. Reload those pages once.
+    if (old.some(key => Number(key.replace("hearth-shell-v", "")) < 14)) {
+      reloadOpenPages(); // Not awaited: the reload itself waits for activation to finish.
+    }
+  })());
+});
+
+async function reloadOpenPages() {
+  const pages = await self.clients.matchAll({ type: "window" });
+  for (const page of pages) {
+    const [url, hash = ""] = page.url.split("#");
+    // Never interrupt a page that is still handling a Google sign-in response.
+    if (!/access_token|error/.test(hash)) page.navigate(url).catch(() => {});
+  }
+}
+
+self.addEventListener("fetch", event => {
+  if (event.request.method !== "GET") return;
+  const url = new URL(event.request.url);
+  if (url.origin !== self.location.origin || !FILES.includes(url.pathname)) return;
+  event.respondWith((async () => {
+    const key = url.pathname; // Without query or hash, so sign-in parameters are never stored.
+    try {
+      const response = await fetch(url.origin + url.pathname + url.search, { cache: "no-cache" });
+      if (response.ok) {
+        const copy = response.clone();
+        event.waitUntil(caches.open(CACHE).then(cache => cache.put(key, copy)));
+      }
+      return response;
+    } catch (error) {
+      const cached = await caches.match(key);
+      if (cached) return cached;
+      throw error;
+    }
+  })());
+});

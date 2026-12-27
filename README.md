@@ -15,7 +15,9 @@ Hearth helps a household understand what it owns, what is running low, what is e
 
 ## Important project status
 
-The PWA currently stores demo data in the browser on one device. Shared household login/cloud sync, OAuth callbacks, encrypted provider token storage, and deployed Swiggy connections are **not enabled yet**.
+The PWA currently stores demo data in the browser on one device. Shared cloud inventory is **not enabled yet**.
+
+Google sign-in, household creation, and encrypted Gmail/Swiggy token storage are deployed on Supabase. The Gmail connection and mailbox scan, and the Swiggy OAuth flow, are **not yet proven end-to-end** against real accounts.
 
 Swiggy's documented read-only Instamart get_orders tool returns recent order history for the last 15 days. Swiggy Food's get_food_orders returns restaurant order history. Both require a user-authorized MCP session. Partial Instamart deliveries require review because the documented response does not provide delivered quantity per line. See [Swiggy MCP notes](docs/SWIGGY-MCP.md) and [order-history mapping](docs/SWIGGY-ORDER-HISTORY.md).
 
@@ -34,8 +36,9 @@ Open http://localhost:8000.
 Run automated tests:
 
 ```bash
-node --test src/domain/*.test.mjs src/connectors/*.test.mjs
+node --test src/domain/*.test.mjs src/connectors/*.test.mjs src/pwa/*.test.mjs
 node --check app.js
+node --check sw.js
 ```
 
 ## Project documentation

@@ -35,6 +35,9 @@ const HEARTH_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_lcJk3K_rlrHl5aA4qYR6GA_v
   const signedArea=$("signedInArea"), signedUser=$("signedInUser"), householdForm=$("householdForm");
   const connectSwiggyBtn=$("connectSwiggy"); const connectGmailBtn=$("connectGmail"); const scanGmailBtn=$("scanGmail"); const gmailOrdersEl=$("gmailOrders"); const gmailImportStatus=$("gmailImportStatus"); let activeHouseholdId=null; let gmailConnectHandled=false;
   if(!window.supabase?.createClient){messageEl.textContent="Sign-in could not load. Check your internet connection and refresh.";return;}
+  // Read any OAuth error before Supabase processes the URL, so a failed Google return is shown, not hidden.
+  const callbackParams=new URLSearchParams(window.location.hash.slice(1)||window.location.search);
+  const callbackError=callbackParams.get("error_description")||callbackParams.get("error");
   const client=window.supabase.createClient(HEARTH_SUPABASE_URL,HEARTH_SUPABASE_PUBLISHABLE_KEY);
   window.hearthSupabase=client;
   // Register before any async household lookups so the OAuth callback session (including
@@ -42,20 +45,32 @@ const HEARTH_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_lcJk3K_rlrHl5aA4qYR6GA_v
   client.auth.onAuthStateChange((event,nextSession)=>{
     if(event!=="INITIAL_SESSION")setTimeout(()=>setSignedIn(nextSession),0);
   });
-  const setSignedIn=async session=>{
+  // The redirect delivers the session twice (SIGNED_IN and getSession). Handle one at a time and skip
+  // repeats, otherwise two households are created and status messages overwrite each other.
+  let sessionQueue=Promise.resolve(),readyUserId=null;
+  const setSignedIn=session=>sessionQueue=sessionQueue.then(()=>applySession(session)).catch(()=>{messageEl.textContent="Something went wrong while loading your home. Please refresh.";});
+  const applySession=async session=>{
     const user=session?.user;
-    statusEl.textContent=user?"Signed in":"Not connected";
+    if(user&&user.id===readyUserId)return;
+    readyUserId=null;activeHouseholdId=null;
+    if(!user){
+      gmailOrdersEl.innerHTML="";connectGmailBtn.textContent="Connect Gmail";connectGmailBtn.disabled=false;scanGmailBtn.disabled=true;connectSwiggyBtn.disabled=true;
+      gmailImportStatus.textContent="Connect Gmail, then scan for Swiggy Instamart order emails. Nothing is added to stock until reviewed.";
+      $("householdLabel").textContent="Your home";
+    }
+    statusEl.textContent=user?"Signed in":"Not signed in";
     messageEl.textContent=user?"You are signed in. Create a household to set up your shared home.":"Sign in with Google, then create a shared home.";
     signInBtn.hidden=!!user; signedArea.hidden=!user;
     if(user){
       signedUser.textContent="Signed in as "+(user.email||user.user_metadata?.full_name||"Google account");
-      const {data:members,error}=await client.from("household_members").select("household_id,role").eq("user_id",user.id);
+      const {data:members,error}=await client.from("household_members").select("household_id,role").eq("user_id",user.id).order("joined_at");
       if(error){messageEl.textContent="Signed in, but household lookup failed. Please refresh or try again.";return;}
       let homes=[];
       if(members?.length){
         const ids=members.map(x=>x.household_id);
-        const {data}=await client.from("households").select("id,name").in("id",ids);
-        homes=data||[];
+        const {data,error:homesError}=await client.from("households").select("id,name").in("id",ids).order("created_at");
+        if(homesError||!data?.length){messageEl.textContent="Signed in, but your home could not be loaded. Please refresh or try again.";return;}
+        homes=data;
       }
       if(!homes.length){
         const {data:newHomeId,error:createError}=await client.rpc("create_household",{household_name:"My Home"});
@@ -71,7 +86,7 @@ const HEARTH_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_lcJk3K_rlrHl5aA4qYR6GA_v
         }
         homes=[newHome];
       }
-      activeHouseholdId=homes[0].id;
+      activeHouseholdId=homes[0].id;readyUserId=user.id;
       messageEl.textContent="Welcome home. Your household is ready.";
       $("householdLabel").textContent=homes[0].name;
       householdForm.hidden=true;
@@ -80,6 +95,12 @@ const HEARTH_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_lcJk3K_rlrHl5aA4qYR6GA_v
       await finishGmailConnection(session);
     }
   };
+  // supabase-js hides the function's JSON error body behind a generic message; read the real reason.
+  async function functionError(data,error,fallback){
+    let body=data;
+    if(error?.context?.json)body=await error.context.json().catch(()=>null);
+    return new Error(body?.detail||body?.error||error?.message||fallback);
+  }
   async function finishGmailConnection(session){
     if(sessionStorage.getItem("hearth_gmail_connect_pending")!=="1"||gmailConnectHandled||!activeHouseholdId)return;
     gmailConnectHandled=true;
@@ -97,7 +118,7 @@ const HEARTH_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_lcJk3K_rlrHl5aA4qYR6GA_v
         refresh_token:session.provider_refresh_token,
         expires_in:session.expires_in
       }});
-      if(error||!data?.connected)throw new Error(data?.detail||data?.error||error?.message||"Could not save Gmail connection");
+      if(error||!data?.connected)throw await functionError(data,error,"Could not save Gmail connection");
       connectGmailBtn.textContent="Gmail connected";
       connectGmailBtn.disabled=true;
       if(scanGmailBtn)scanGmailBtn.disabled=false;
@@ -126,7 +147,7 @@ const HEARTH_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_lcJk3K_rlrHl5aA4qYR6GA_v
       scanGmailBtn.disabled=true;scanGmailBtn.textContent="Scanning mailbox…";gmailImportStatus.textContent="Searching Gmail for Swiggy and Instamart emails. This may take a little while.";
       try{
         const {data,error}=await client.functions.invoke("gmail-import",{body:{household_id:activeHouseholdId}});
-        if(error||!data?.ok)throw new Error(data?.detail||data?.error||error?.message||"Gmail scan failed");
+        if(error||!data?.ok)throw await functionError(data,error,"Gmail scan failed");
         gmailImportStatus.textContent="Scan complete: "+data.scanned+" messages checked, "+data.imported+" new orders imported, "+data.duplicates+" duplicates skipped, "+data.skipped+" skipped.";
         await loadImportedGmailOrders();toast("Gmail scan complete");
       }catch(err){gmailImportStatus.textContent="Gmail scan failed: "+(err.message||"Please reconnect Gmail and try again.");}
@@ -165,5 +186,12 @@ const HEARTH_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_lcJk3K_rlrHl5aA4qYR6GA_v
   $("signOut").addEventListener("click",async()=>{const {error}=await client.auth.signOut();if(error)toast("Could not sign out");});
   if(connectSwiggyBtn){connectSwiggyBtn.addEventListener("click",async()=>{if(!activeHouseholdId){toast("Create a household first");return;}connectSwiggyBtn.disabled=true;connectSwiggyBtn.textContent="Starting secure connection…";try{const {data,error}=await client.functions.invoke("swiggy-oauth-start",{body:{household_id:activeHouseholdId}});if(error||!data?.authorization_url)throw new Error(data?.error||error?.message||"Could not start Swiggy authorization");window.location.assign(data.authorization_url);}catch(err){messageEl.textContent="Swiggy connection could not start: "+(err.message||"Please try again later.");connectSwiggyBtn.disabled=false;connectSwiggyBtn.textContent="Connect Swiggy Instamart";}});}
   const params=new URLSearchParams(window.location.search);if(params.get("swiggy")==="connected"){toast("Swiggy account connected");history.replaceState({},document.title,window.location.pathname);}else if(params.get("swiggy")==="denied"){toast("Swiggy authorization was cancelled");history.replaceState({},document.title,window.location.pathname);}
-  const {data:{session}}=await client.auth.getSession();await setSignedIn(session);
+  const {data:{session}}=await client.auth.getSession();
+  if(callbackError){
+    // Do not let a leftover session from before the failed attempt look like a new Gmail grant.
+    sessionStorage.removeItem("hearth_gmail_connect_pending");
+    history.replaceState({},document.title,window.location.pathname);
+  }
+  await setSignedIn(session);
+  if(callbackError)messageEl.textContent="Google did not complete the connection: "+callbackError;
 })();
