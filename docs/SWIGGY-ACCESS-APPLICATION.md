@@ -3,15 +3,14 @@
 Status: draft, not submitted. Swiggy's current form and terms could not be opened when this was updated on 2026-12-27; compare this draft with them before submitting.
 
 ## To confirm before submitting
-- [ ] Contact email. An earlier draft said `abhiroop7@gmail.com`; confirm the exact spelling.
 - [ ] Legal name.
 - [ ] Demo video link (see [script](VIDEO-SCRIPT.md)).
-- [ ] Privacy notice published (see [draft](PRIVACY-DRAFT.md)).
 - [ ] Swiggy's current terms read, especially on storing order history.
-- [ ] Disconnect and delete buttons, if Swiggy requires them in the app. Today both are handled by request.
 
 ## Applicant
 - Individual developer, independent project.
+- Contact: abhiroopc7@gmail.com
+- Privacy notice: https://archik2025.github.io/hearth-household-assistant/privacy.html
 - App: https://archik2025.github.io/hearth-household-assistant/
 - Source code: shared privately on request.
 
@@ -39,6 +38,7 @@ The sign-in code is deployed but has not been tested against Swiggy, and Connect
 - Swiggy tokens would be encrypted and held only on the server.
 - Database rules restrict every household to its own data.
 - Repeat imports do not create duplicates. Restaurant orders never enter the pantry.
+- Users can disconnect their email account and delete all their data in Settings.
 - Order data is not sold, used for advertising, or sent to an AI model.
 
 ## Hosting and scale

@@ -83,3 +83,7 @@ h3{font-size:15px;margin:18px 0 4px}
 .plain{margin:0;padding-left:20px}.plain li{margin:4px 0}
 #mealDialog .wide{margin-top:20px}
 #mealDialog{max-height:85vh;overflow:auto}
+a{color:var(--green)}
+.reading h2{margin:26px 0 6px}.reading p,.reading ul{margin:0 0 10px}.reading{padding-bottom:20px}.reading ul{padding-left:20px}
+.danger{color:#9b2f22}.danger.wide{background:#9b2f22;color:#fff;border-color:#9b2f22}
+.setting{flex-wrap:wrap}.setting>div:first-child{flex:1 1 180px}

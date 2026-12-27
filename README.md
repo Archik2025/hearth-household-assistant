@@ -49,7 +49,7 @@ node --check sw.js
 Database rules are tested on an empty scratch PostgreSQL database, never the live one:
 
 ```bash
-for f in supabase/tests/scratch_setup.sql supabase/migrations/*.sql supabase/tests/order_review.sql; do psql -v ON_ERROR_STOP=1 -f "$f" || break; done
+for f in supabase/tests/scratch_setup.sql supabase/migrations/*.sql supabase/tests/order_review.sql supabase/tests/delete_member_data.sql; do psql -v ON_ERROR_STOP=1 -f "$f" || break; done
 ```
 
 ## Project documentation
@@ -61,7 +61,7 @@ for f in supabase/tests/scratch_setup.sql supabase/migrations/*.sql supabase/tes
 - [Swiggy order-history mapping](docs/SWIGGY-ORDER-HISTORY.md)
 - [Zomato MCP status](docs/ZOMATO-MCP.md)
 - [Order ingestion contract](docs/ORDER-INGESTION.md)
-- [Demo video script](docs/VIDEO-SCRIPT.md), [Swiggy application draft](docs/SWIGGY-ACCESS-APPLICATION.md), [privacy notice draft](docs/PRIVACY-DRAFT.md)
+- [Demo video script](docs/VIDEO-SCRIPT.md), [Swiggy application draft](docs/SWIGGY-ACCESS-APPLICATION.md)
 - [Security policy](SECURITY.md)
 - [Coding-agent instructions](AGENTS.md) and [Claude instructions](CLAUDE.md)
 

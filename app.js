@@ -322,7 +322,25 @@ async function addShopping(name, silent) {
 function renderSettings() {
   $("accountEmail").textContent = user?.email || "";
   $("gmailState").textContent = connected() ? `Reading Swiggy orders from ${gmail.account_label}` : "Not connected";
+  $("gmailDisconnect").hidden = !connected();
   $("gmailButton").textContent = connected() ? "Reconnect" : "Connect";
+}
+const GOOGLE_LEFTOVER = "Google didn’t confirm the disconnection. Also remove Hearth at myaccount.google.com/connections.";
+async function disconnectGmail() {
+  const result = await callFunction("account", { action: "disconnect_gmail" });
+  localStorage.removeItem("hearth_gmail_granted"); localStorage.removeItem("hearth_last_scan");
+  $("scanStatus").textContent = "";
+  await loadGmail(); renderOrders();
+  if (result.revoked) toast("Gmail disconnected"); else notice("Gmail is disconnected from Hearth. " + GOOGLE_LEFTOVER);
+}
+async function deleteData() {
+  let result;
+  try { result = await callFunction("account", { action: "delete_data" }); } finally { $("deleteDialog").close(); }
+  for (const key of ["hearth_gmail_granted", "hearth_last_scan", "hearth_snooze", LOCAL_KEY]) localStorage.removeItem(key);
+  sessionStorage.clear();
+  await client.auth.signOut({ scope: "local" }).catch(() => {});
+  await onSession(null);
+  notice("Your data has been deleted." + (result.revoked ? "" : " " + GOOGLE_LEFTOVER));
 }
 function showTab(name) {
   sessionStorage.setItem("hearth_tab", name);
@@ -411,6 +429,10 @@ function wire() {
   onClick("signInOnly", () => startGoogle(false));
   onClick("signOut", async () => { const { error } = await client.auth.signOut({ scope: "local" }); if (error) throw error; localStorage.removeItem("hearth_last_scan"); sessionStorage.removeItem("hearth_tab"); });
   onClick("gmailButton", () => startGoogle(true));
+  onClick("gmailDisconnect", disconnectGmail);
+  onClick("deleteData", () => $("deleteDialog").showModal());
+  onClick("cancelDelete", () => $("deleteDialog").close());
+  $("deleteForm").addEventListener("submit", event => { event.preventDefault(); act($("confirmDelete"), deleteData); });
   onClick("checkOrders", () => scan(false));
   onClick("addItem", () => openItem());
   onClick("openSettings", () => showTab("settings"));

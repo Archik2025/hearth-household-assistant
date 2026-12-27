@@ -21,7 +21,7 @@
     <h1>What to cook, use up and buy, from what’s really in your kitchen.</h1>
     <p>Hearth reads your Swiggy Instamart delivery emails, so it knows what you have without you typing it in.</p>
     <button class="primary wide" id="signInGmail" type="button">Continue with Google</button>
-    <p class="muted small">Google will ask to let Hearth read your email. Hearth only looks for Swiggy order emails, and it can’t send, change or delete anything.</p>
+    <p class="muted small">Google will ask to let Hearth read your email. Hearth only looks for Swiggy order emails, and it can’t send, change or delete anything. <a href="./privacy.html">Privacy</a></p>
     <button class="quiet" id="signInOnly" type="button">Sign in without connecting Gmail</button>
   </section>
 
@@ -53,8 +53,10 @@
   <section id="settings" class="tab" hidden>
     <div class="title"><h1>Settings</h1></div>
     <div class="setting"><div><b>Account</b><small id="accountEmail"></small></div><button class="quiet" id="signOut" type="button">Sign out</button></div>
-    <div class="setting"><div><b>Gmail orders</b><small id="gmailState"></small></div><button class="quiet" id="gmailButton" type="button">Connect</button></div>
+    <div class="setting"><div><b>Gmail orders</b><small id="gmailState"></small></div><div class="pair"><button class="quiet" id="gmailDisconnect" type="button" hidden>Disconnect</button><button class="quiet" id="gmailButton" type="button">Connect</button></div></div>
     <div class="setting"><div><b>Swiggy direct connection</b><small id="swiggyState">Not available yet: it needs Swiggy’s approval. Your orders arrive through Gmail.</small></div></div>
+    <div class="setting"><div><b>Privacy</b><small>What Hearth reads and keeps</small></div><a href="./privacy.html">Read</a></div>
+    <div class="setting"><div><b>Delete my data</b><small>Erases your orders, pantry and account</small></div><button class="quiet danger" id="deleteData" type="button">Delete</button></div>
   </section>
 </main>
 
@@ -76,6 +78,12 @@
   <button class="primary wide">Save</button>
 </form></dialog>
 <dialog id="mealDialog"><div id="mealBody"></div></dialog>
+<dialog id="deleteDialog"><form method="dialog" id="deleteForm">
+  <h2>Delete all your data?</h2>
+  <p>This erases your orders, pantry, shopping list and account, and disconnects Gmail. It can’t be undone.</p>
+  <p class="muted small">If other people share your home, it stays for them without your imported orders.</p>
+  <button class="quiet danger wide" id="confirmDelete" type="submit">Delete everything</button><button class="quiet wide" id="cancelDelete" type="button">Keep my data</button>
+</form></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
 </div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script><script src="./kitchen.js"></script><script src="./app.js"></script>
