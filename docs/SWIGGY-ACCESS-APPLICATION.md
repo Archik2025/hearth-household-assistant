@@ -15,7 +15,7 @@ Status: draft, not submitted. Swiggy's current form and terms could not be opene
 - Source code: shared privately on request.
 
 ## What Hearth does
-Hearth is a mobile web app that helps a household use the groceries it buys. From confirmed deliveries it shows what can be cooked now, which fresh food to use first, and what is due to be bought again.
+Hearth is a mobile web app that helps a household use the groceries it buys. From delivered orders it works out what is probably at home, which fresh food to use first, and what is due to be bought again.
 
 It works today with the user's own Swiggy order emails, read with their permission through Gmail. Direct access would replace email reading with accurate, consented data.
 
@@ -27,7 +27,7 @@ It works today with the user's own Swiggy order emails, read with their permissi
 1. The user taps Connect Swiggy and signs in on Swiggy's own page. Hearth never sees their password or OTP.
 2. Swiggy returns the user to Hearth's callback. Hearth uses OAuth 2.1 with PKCE and a one-time state value.
 3. Hearth reads recent Instamart orders and lists the items.
-4. The user confirms what arrived. Only confirmed groceries enter the pantry.
+4. Delivered groceries appear in the user's pantry. The user can correct or remove anything that did not arrive.
 
 Callback URL: `https://wvxgjkwqrjqbzdrojqoa.supabase.co/functions/v1/swiggy-oauth-callback`
 

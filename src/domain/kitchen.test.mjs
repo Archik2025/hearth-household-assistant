@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import "../../kitchen.js";
-const { identify, useFirst, suggestMeals, buyAgain, LABELS, RECIPES, shortName, amountLeft, nearestLevel, isLow, ownRecipe, matchAll, section } = globalThis.HearthKitchen;
+const { identify, useFirst, suggestMeals, buyAgain, LABELS, RECIPES, shortName, amountLeft, nearestLevel, isLow, ownRecipe, matchAll, section, estimate, worthAsking, spoken, outlook, firstLook, weekly } = globalThis.HearthKitchen;
 const now = new Date("2026-12-27T12:00");
-const item = (product_name, added_at = "2026-12-27", expires_on = null) => ({ product_name, added_at, expires_on });
+const item = (product_name, added_at = "2026-12-27", expires_on = null) => ({ product_name, added_at, expires_on, quantity: 1, quantity_received: 1 });
 const order = (day, names, extra = {}) => ({ order_type: "grocery", status: "delivered", delivered_at: day, order_lines: names.map(product_name => ({ product_name })), ...extra });
 
 test("flavoured and packaged products are not mistaken for ingredients", () => {
@@ -11,7 +11,7 @@ test("flavoured and packaged products are not mistaken for ingredients", () => {
     "Eggs (Nut & Bean Feed)": ["fresh", "egg"], "Yippee Magic Masala Noodles": ["other", "noodles"], "Sprite Can - Lemon-Lime Sparkling Soft Drink": ["snack", null],
     "Chicken Breakfast Sausages (No Palm Oil)": ["fresh", "sausage"], "Baby Water Wipes | Aloe": ["home", null], "Cadbury Dairy Milk Chocolate Bar": ["snack", null],
     "Mother’s Recipe Ginger Garlic Paste | No Preservatives": ["basics", "gingergarlic"], "Fortune Mustard Oil": ["basics", "oil"], "Everest Black Pepper Powder": ["basics", null],
-    "Broad Beans (Avarekalu)": ["fresh", "broadbeans"], "Potato (Aloo Gadde)": ["fresh", "potato"], "Table Salted Butter": ["fresh", "butter"], "Mystery thing": ["other", null] };
+    "Broad Beans (Avarekalu)": ["fresh", "broadbeans"], "Potato (Aloo Gadde)": ["fresh", "potato"], "Table Salted Butter": ["fresh", "butter"], "Amul Taaza Tetra": ["basics", "milk"], "Keya Pizza Chilli Flakes": ["basics", null], "Schweppes Ginger Ale": ["snack", null], "Mirror Ganesh Toran": ["home", null], "Idli Dosa Batter": ["fresh", "batter"], "Mystery thing": ["other", null] };
   for (const [name, [kind, key]] of Object.entries(cases)) { const got = identify(name); assert.deepEqual([got.kind, got.key], [kind, key], name); }
 });
 test("every recipe uses known ingredients", () => {
@@ -77,4 +77,54 @@ test("own recipes: known ingredients are matched, spices are never missing", () 
 });
 test("pantry sections", () => {
   assert.deepEqual(["Milk", "Onion", "Rice", "Lay's Chips", "Soap", "Thing"].map(section), ["fridge", "produce", "basics", "snack", "home", "other"]);
+});
+
+const states = (pantry, orders = [], at = now) => { const found = estimate(pantry, orders, at); return pantry.map(row => found.get(row).state); };
+test("estimates: bought recently, probably low, probably finished", () => {
+  assert.deepEqual(states([item("Broccoli", "2026-12-26"), item("Broccoli x", "2026-12-26")]), ["have", "have"]);
+  // Broccoli keeps 4 days, so a purchase is taken to last about 6.
+  assert.deepEqual(["2026-12-24", "2026-12-21", "2026-12-18"].map(day => states([item("Broccoli", day)])[0]), ["have", "low", "gone"]);
+  // Buying rhythm beats the general figure, but fresh food never outlives twice its usual life.
+  const often = ["2026-12-05", "2026-12-15", "2026-12-25"].map(day => order(day, ["Rice"]));
+  assert.deepEqual(["2026-12-20", "2026-12-18", "2026-12-10"].map(day => states([item("Rice", day)], often)[0]), ["have", "low", "gone"]);
+  assert.equal(states([item("Peas", "2026-12-26")])[0], "have");
+  assert.deepEqual(states([item("String Light", "2026-11-05"), item("String Light 2", "2026-09-05")]), ["have", "gone"], "things that aren't used up never run low");
+});
+test("estimates: a newer purchase replaces the old fresh one, other products only when identical", () => {
+  assert.deepEqual(states([item("Indian Tomato", "2026-12-25"), item("Tomato Local", "2026-12-27")]), ["gone", "have"]);
+  assert.deepEqual(states([item("Amul Cheese", "2026-12-20"), item("Amul Cheese", "2026-12-26"), item("Papaya", "2026-12-25"), item("Orange", "2026-12-27")]), ["gone", "have", "have", "have"]);
+});
+test("estimates: what a member says always wins and restarts the guess", () => {
+  const said = (day, extra) => ({ ...item("Onion", "2026-11-01"), quantity: 1, quantity_received: 1, checked_at: day, ...extra });
+  assert.deepEqual(states([item("Onion", "2026-11-01")]), ["gone"]);
+  assert.deepEqual(states([said("2026-12-26")]), ["have"]);
+  const little = said("2026-12-26", { quantity: 0.25 }), found = estimate([little], [], now).get(little);
+  assert.deepEqual([found.state, found.sure], ["low", true]);
+  assert.deepEqual(worthAsking(estimate([little], [], now)), []);
+  assert.deepEqual(states([item("Onion", "2026-11-01", "2027-01-10"), item("Curd", "2026-12-01", "2026-12-20")]), ["have", "have"], "a date the member typed is never guessed away");
+});
+test("questions: only food probably running out, regular purchases first, never tobacco or adverts", () => {
+  const orders = ["2026-11-27", "2026-12-07", "2026-12-17"].map(day => order(day, ["Onion", "Gold Flake - 10 Sticks"]));
+  const pantry = [item("Broccoli", "2026-12-21"), item("Onion", "2026-12-17"), item("Gold Flake - 10 Sticks", "2026-12-17"), item("Lay's Chips", "2026-12-14"), item("Cutlery Set", "2026-11-17")];
+  assert.deepEqual(worthAsking(estimate(pantry, orders, now)).map(row => row.product_name), ["Onion", "Broccoli"]);
+});
+test("outlook: buy what has probably run out, not what someone just confirmed, listed, or stopped buying", () => {
+  const orders = ["2026-11-27", "2026-12-07", "2026-12-17"].map(day => order(day, ["Onion"])), old = item("Onion", "2026-12-17");
+  assert.deepEqual(outlook(orders, [old], [], now).buy.map(row => row.name), ["Onion"]);
+  assert.deepEqual(outlook(orders, [{ ...old, checked_at: "2026-12-27" }], [], now).buy, []);
+  assert.deepEqual(outlook(orders, [old], [{ name: "onions", is_done: false }], now).buy, []);
+  assert.deepEqual(outlook(orders, [], [], new Date("2027-02-20T12:00")).buy, []);
+  const little = { ...item("Milk", "2026-12-27"), quantity: 0.25, quantity_received: 1, checked_at: "2026-12-27" };
+  assert.deepEqual(outlook([], [little], [], now).buy.map(row => [row.name, row.sure]), [["Milk", true]]);
+});
+test("first look and weekly message are plain sentences, and stay quiet when there is nothing to say", () => {
+  const orders = ["2026-11-27", "2026-12-07", "2026-12-17"].map(day => order(day, ["Onion (Eerulli)"]));
+  assert.equal(firstLook(orders, [], [], now), "You buy onions about every 10 days, and you’re probably out.");
+  assert.equal(firstLook(orders, [item("Onion (Eerulli)", "2026-12-17")], [], now), "You buy onions about every 10 days, and you’re probably running low.");
+  assert.equal(firstLook(orders, [item("Onion", "2026-12-17")], [], new Date("2026-12-20")), "You buy onions about every 10 days. Hearth will tell you when it’s time again.");
+  assert.equal(firstLook([], [item("Rice")], [], now), "You probably have 1 thing at home from your recent orders.");
+  assert.equal(firstLook([], [], [], now), "");
+  assert.equal(weekly(orders, [item("Indian Tomato", "2026-12-23"), item("Curd", "2026-12-25")], [], now), "Use the tomatoes and curd soon. You’re probably low on onions.");
+  assert.equal(weekly([], [item("Rice")], [], now), "");
+  assert.deepEqual(["Farm Eggs | Pack of 12", "Aashirvaad Atta 5 kg", "Dal", "Papaya (Semi-ripe)"].map(spoken), ["eggs", "Aashirvaad Atta", "dal", "Papaya"]);
 });

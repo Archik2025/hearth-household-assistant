@@ -6,8 +6,10 @@ Hearth helps a household understand what it owns, what is running low, what is e
 
 ## What is in this repository now
 
-- Installable PWA: shared pantry, order review, and shopping list, stored in Supabase per household.
-- Home screen: what to use soon, what you can cook, and what is running low. All plain rules in `kitchen.js`, with no AI.
+- Installable PWA: shared pantry, orders, and shopping list, stored in Supabase per household.
+- Home screen: what to use soon, what to buy, and at most three quick "Still have onions? Yes / No" questions a day. Bottom bar: Home, Pantry, Shopping.
+- Automatic pantry: delivered groceries are added in the same transaction that imports the order (`0009_automatic_pantry.sql`). A member only corrects mistakes, in Orders (`fix_order_line`).
+- Estimates: `estimate` in `kitchen.js` guesses what is running low or finished from how often the home buys it, or a typical figure when there is no rhythm. Guesses are worked out in the browser, always worded "probably", and never written to the ledger. An amount, a "yes" or an expiry date from a member always wins. All plain rules, with no AI.
 - Recipes: 38 built in, plus the home's own (typed, or saved as a link). "I cooked this" records the meal and what is left, in one transaction (`log_meal`).
 - Produce photos in `img/` are edited from Fruits-360, CC BY-SA 4.0 (see `img/CREDITS.txt`); icons are Lucide (ISC); the font is Inter (OFL).
 - Shared homes: an owner sends a one-time invite link; everyone in the home sees the same orders, pantry, recipes and shopping list.
@@ -20,7 +22,7 @@ Hearth helps a household understand what it owns, what is running low, what is e
 
 ## Important project status
 
-Household data is stored in Supabase and protected by row-level security. "Continue with Google" signs in, connects Gmail (read-only), and scans the last 90 days for Swiggy order emails. Nothing enters the pantry until a member confirms the delivered items.
+Household data is stored in Supabase and protected by row-level security. "Continue with Google" signs in, connects Gmail (read-only), and scans the last 90 days for Swiggy order emails. Delivered groceries enter the pantry by themselves; advertising leaflets, restaurant meals and cancelled orders do not. An email whose items don't add up to the printed total is not imported, and is counted as unreadable.
 
 Google access lasts about an hour. After that, "Check for new orders" goes through Google again, unless the Edge Function secrets `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set, which lets the importer renew access itself.
 
@@ -52,7 +54,7 @@ node --check sw.js
 Database rules are tested on an empty scratch PostgreSQL database, never the live one:
 
 ```bash
-for f in supabase/tests/scratch_setup.sql supabase/migrations/*.sql supabase/tests/order_review.sql supabase/tests/delete_member_data.sql supabase/tests/share_home.sql; do psql -v ON_ERROR_STOP=1 -f "$f" || break; done
+for f in supabase/tests/scratch_setup.sql supabase/migrations/*.sql supabase/tests/order_review.sql supabase/tests/delete_member_data.sql supabase/tests/share_home.sql supabase/tests/recipes_and_levels.sql supabase/tests/automatic_pantry.sql; do psql -v ON_ERROR_STOP=1 -f "$f" || break; done
 ```
 
 ## Project documentation

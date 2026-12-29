@@ -3,13 +3,14 @@
   // First match wins, so packaged and flavoured products are recognised before raw ingredients
   // ("Cream & Onion chips" is a snack, not an onion). days = how long it typically keeps; an estimate.
   const RULES = [
-    ["home", null, /\b(flyer|wipes?|tissues?|toothbrush|toothpaste|incense|agarbatti|cigarettes?|gold flake|marlboro|\d+ sticks|flex box|socket|charger|cable|bulb|battery|batteries|trunks?|socks|t-?shirt|soap|shampoo|detergent|cleaner|dishwash|handwash|sanitary|diapers?|napkins?|foil|garbage)\b/],
+    ["home", null, /\b(flyer|wipes?|tissues?|toothbrush|toothpaste|incense|agarbatti|cigarettes?|gold flake|marlboro|\d+ sticks|flex box|socket|charger|cable|bulb|battery|batteries|trunks?|socks|t-?shirt|soap|shampoo|detergent|cleaner|string lights?|lights?|diya|toran|incense|puja|cutlery|gift set|extension board|power plate|dishwash|handwash|sanitary|diapers?|napkins?|foil|garbage)\b/],
     ["other", "noodles", /\bnoodles?\b/, "Noodles"],
-    ["snack", null, /\b(chips|crisps|namkeens?|popcorn|biscuits?|cookies?|chocolates?|candy|candies|ladoos?|chakli|bhaja|nimki|sev|bhujia|kombucha|soft drink|cola|soda|juice|snacks?|kitkat|snickers|pringles|lay's|bar|cake|ice cream|roasted peanuts?|dry fruit|rusk)\b/],
+    ["snack", null, /\b(chips|crisps|namkeens?|popcorn|biscuits?|cookies?|chocolates?|candy|candies|ladoos?|chakli|bhaja|nimki|sev|bhujia|kombucha|soft drink|cola|soda|juice|snacks?|kitkat|snickers|pringles|lay's|bar|cake|ice cream|roasted peanuts?|dry fruit|rusk|ginger ale|chikki|makhana|khakhra|muesli)\b/],
     ["basics", "gingergarlic", /\bginger[ -]*(and |& )?garlic paste\b/, "Ginger garlic paste"],
     ["basics", null, /\b(ketchup|sauce|pickle|jam|mayonnaise|honey|sugar|salt|tea|coffee)\b/],
     ["basics", "peanutbutter", /\bpeanut butter\b/, "Peanut butter"],
-    ["basics", null, /\b(kasuri methi|masala|powder|pepper|jeera|cumin|turmeric|haldi|mustard seeds?|coconut milk|rice flour|corn ?flour)\b/],
+    ["basics", null, /\b(kasuri methi|masala|powder|pepper|jeera|cumin|turmeric|haldi|seeds?|chill?i flakes|spice mix|oregano|coconut milk|rice flour|corn ?flour)\b/],
+    ["fresh", "batter", /\bbatter\b/, "Batter", 5],
     ["fresh", "sausage", /\bsausages?\b/, "Sausages", 5],
     ["fresh", "chicken", /\bchicken\b/, "Chicken", 2],
     ["fresh", "egg", /\beggs?\b/, "Eggs", 21],
@@ -17,6 +18,7 @@
     ["fresh", "curd", /\b(curd|dahi|yogh?urt)\b/, "Curd", 5],
     ["fresh", "bread", /\b(bread|loaf|pav|buns?)\b/, "Bread", 4],
     ["fresh", "butter", /\bbutter\b/, "Butter", 60],
+    ["basics", "milk", /\b(milk|amul taaza)\b.*\b(tetra|uht)\b/, "Milk"], // Long-life packs keep unopened.
     ["fresh", "milk", /\bmilk\b/, "Milk", 3],
     ["basics", "oil", /\b(oil|ghee)\b/, "Oil"],
     ["basics", "poha", /\b(poha|avalakki|flattened rice)\b/, "Poha"],
@@ -118,7 +120,7 @@
   }
 
   /* ---------- Names and amounts ---------- */
-  const FRIDGE = new Set(["sausage", "chicken", "egg", "paneer", "curd", "bread", "butter", "milk"]);
+  const FRIDGE = new Set(["batter", "sausage", "chicken", "egg", "paneer", "curd", "bread", "butter", "milk"]);
   function section(name) {
     const { kind, key } = identify(name);
     return kind === "fresh" ? (FRIDGE.has(key) ? "fridge" : "produce") : kind;
@@ -186,7 +188,7 @@
       .sort((a, b) => a.missing.length - b.missing.length || b.urgent.length - a.urgent.length || Boolean(b.own) - Boolean(a.own) || b.uses.length - a.uses.length || (a.minutes || 999) - (b.minutes || 999));
   }
 
-  const keyOf = name => { const found = identify(name); return found.key || String(name).toLowerCase().trim(); };
+  const keyOf = name => { const found = identify(name); return found.key && found.key !== "fruit" ? found.key : String(name).toLowerCase().trim(); };
   // How often each thing is bought: at least three separate days, usual gap in days.
   function habits(orders) {
     const history = new Map();
@@ -196,7 +198,7 @@
         if (/^flyer\b|cigarette|gold flake|marlboro/i.test(line.product_name)) continue; // Never nudge adverts or tobacco.
         const key = keyOf(line.product_name), entry = history.get(key) || { days: new Set() };
         entry.days.add(midnight(order.delivered_at).getTime());
-        entry.name = LABELS[key] || line.product_name;
+        entry.name = LABELS[key] || shortName(line.product_name);
         history.set(key, entry);
       }
     }
@@ -205,17 +207,80 @@
       if (days.size < 3) continue;
       const dates = [...days].sort((a, b) => a - b);
       const gaps = dates.slice(1).map((d, i) => Math.round((d - dates[i]) / DAY)).sort((a, b) => a - b);
-      found.set(key, { key, name, every: Math.round((gaps[Math.floor((gaps.length - 1) / 2)] + gaps[Math.ceil((gaps.length - 1) / 2)]) / 2), last: dates.at(-1) });
+      found.set(key, { key, name, times: days.size, every: Math.round((gaps[Math.floor((gaps.length - 1) / 2)] + gaps[Math.ceil((gaps.length - 1) / 2)]) / 2), last: dates.at(-1) });
     }
     return found;
   }
-  // Things usually bought by now that are neither at home nor on the list.
+  const NEVER_ASK = /^flyer\b|cigarette|gold flake|marlboro|\d+ sticks/i;
+  const snack = name => Number(identify(name).kind === "snack");
+  // Things usually bought by now that are neither at home nor on the list. After three missed rounds
+  // the home has stopped buying it, so Hearth stops mentioning it.
   function buyAgain(orders, pantry, list, now = new Date()) {
     const skip = new Set([...pantry.map(item => keyOf(item.product_name)), ...list.map(item => keyOf(item.name))]);
     return [...habits(orders).values()].filter(row => !skip.has(row.key))
       .map(row => ({ ...row, since: daysBetween(row.last, now), last: new Date(row.last).toISOString() }))
-      .filter(row => row.since >= row.every * 0.8).sort((a, b) => b.since / b.every - a.since / a.every);
+      .filter(row => row.since >= row.every * 0.8 && row.since <= Math.max(row.every * 3, 14)).sort((a, b) => snack(a.name) - snack(b.name) || b.since / b.every - a.since / a.every);
   }
 
-  globalThis.HearthKitchen = { identify, keyOf, section, shortName, amountLeft, LEVELS, nearestLevel, isLow, useFirst, suggestMeals, matchAll, ownRecipe, habits, buyAgain, daysLeft, LABELS, RECIPES };
+  /* ---------- What is probably left ---------- */
+  // Days one purchase lasts when there is no buying rhythm to go by. Rough on purpose, and always worded as a guess.
+  const LASTS = { fresh: 14, basics: 60, snack: 14, home: 60, other: 45 };
+  function lasts(name, habit) {
+    const { kind, days } = identify(name);
+    if (!habit) return days ? days * 1.5 : LASTS[kind];
+    return Math.max(2, days ? Math.min(habit.every, days * 2) : habit.every);
+  }
+  // Fresh things replace each other whatever the brand; anything else only the same product.
+  const sameThing = name => { const { kind, key } = identify(name); return kind === "fresh" && key && key !== "fruit" ? key : String(name).toLowerCase().trim(); };
+  // Pantry item -> { state: "have" | "low" | "gone", sure, used, habit }. Nothing is written anywhere: a member's own
+  // word (amount, expiry date, "still have it") always wins, and the guess restarts from there.
+  function estimate(pantry, orders, now = new Date()) {
+    const rhythm = habits(orders), newest = new Map(), found = new Map();
+    for (const item of pantry) { const key = sameThing(item.product_name), at = new Date(item.added_at).getTime(); if (!(newest.get(key) > at)) newest.set(key, at); }
+    for (const item of pantry) {
+      const habit = rhythm.get(keyOf(item.product_name)), low = isLow(item), since = item.checked_at || item.added_at;
+      if (item.expires_on) { found.set(item, { state: low ? "low" : "have", sure: true, used: 0, habit }); continue; }
+      const life = lasts(item.product_name, habit), part = Math.min(1, share(item));
+      const used = midnight(newest.get(sameThing(item.product_name))) > midnight(since) ? Infinity
+        : daysBetween(since, now) / (item.checked_at ? Math.max(3, life * Math.min(part, 0.5)) : life * Math.max(part, 0.25));
+      found.set(item, { state: used > 1.2 ? "gone" : low || (used > 0.8 && (habit || !["home", "other"].includes(section(item.product_name)))) ? "low" : "have", sure: low && used <= 0.8, used, habit });
+    }
+    return found;
+  }
+  // The things worth one Yes/No question: food that is probably running out, regular purchases first.
+  const worthAsking = guesses => [...guesses].filter(([item, guess]) => guess.state === "low" && !guess.sure && !NEVER_ASK.test(item.product_name)
+      && (guess.habit || ["produce", "fridge", "basics"].includes(section(item.product_name))))
+    .sort(([, a], [, b]) => Boolean(b.habit) - Boolean(a.habit) || b.used - a.used).map(([item]) => item);
+
+  const PLURAL = { tomato: "tomatoes", onion: "onions", potato: "potatoes", carrot: "carrots", cucumber: "cucumbers", banana: "bananas", lemon: "lemons", mushroom: "mushrooms" };
+  // The way a person would say it: "onions", "milk", "Aashirvaad Atta".
+  const spoken = name => { const { kind, key } = identify(name); return PLURAL[key] || (name === LABELS[key] || (kind === "fresh" && key !== "fruit") ? LABELS[key].toLowerCase() : shortName(name)); };
+  const list = names => names.length < 2 ? names.join("") : names.slice(0, -1).join(", ") + " and " + names.at(-1);
+
+  // Everything Hearth would tell this home right now. The Home screen, the first look and the weekly message share it.
+  function outlook(orders, pantry, shopping, now = new Date()) {
+    const guesses = estimate(pantry, orders, now), state = item => guesses.get(item).state;
+    const here = pantry.filter(item => state(item) !== "gone"), enough = here.filter(item => state(item) === "have"), wanted = shopping.filter(item => !item.is_done);
+    const onList = name => wanted.some(item => keyOf(item.name) === keyOf(name));
+    const told = here.filter(item => isLow(item) && !onList(item.product_name)).map(item => ({ key: keyOf(item.product_name), name: shortName(item.product_name), item, sure: guesses.get(item).sure }));
+    const due = buyAgain(orders, [...enough, ...told.map(row => row.item)], wanted, now).map(row => ({ ...row, item: here.find(item => keyOf(item.product_name) === row.key) }));
+    return { guesses, here, gone: pantry.filter(item => state(item) === "gone"), ask: worthAsking(guesses), use: useFirst(here, now), buy: [...told, ...due] };
+  }
+  const days = n => n === 1 ? "every day" : `every ${n} days`;
+  // The first thing a new member reads: one true sentence about their own kitchen.
+  function firstLook(orders, pantry, shopping, now = new Date()) {
+    const { here, buy } = outlook(orders, pantry, shopping, now), regular = [...habits(orders).values()].filter(row => !snack(row.name)).sort((a, b) => b.times - a.times);
+    const due = buy.filter(row => row.every && !snack(row.name)).sort((a, b) => b.times - a.times)[0];
+    if (due) return `You buy ${spoken(due.name)} about ${days(due.every)}, and you’re probably ${due.item ? "running low" : "out"}.`;
+    if (regular.length) return `You buy ${spoken(regular[0].name)} about ${days(regular[0].every)}. Hearth will tell you when it’s time again.`;
+    return here.length ? `You probably have ${here.length === 1 ? "1 thing" : here.length + " things"} at home from your recent orders.` : "";
+  }
+  // The weekly message, or "" when there is nothing worth interrupting someone for.
+  function weekly(orders, pantry, shopping, now = new Date()) {
+    const { use, buy } = outlook(orders, pantry, shopping, now), unique = names => [...new Set(names)].slice(0, 3);
+    const first = unique(use.filter(row => row.left <= 3 && row.left >= -2).map(row => spoken(row.item.product_name))), low = unique(buy.filter(row => !snack(row.name)).map(row => spoken(row.name)));
+    return [first.length ? `Use the ${list(first)} soon.` : "", low.length ? `You’re probably low on ${list(low)}.` : ""].filter(Boolean).join(" ");
+  }
+
+  globalThis.HearthKitchen = { identify, keyOf, section, shortName, amountLeft, LEVELS, nearestLevel, isLow, useFirst, suggestMeals, matchAll, ownRecipe, habits, buyAgain, estimate, worthAsking, spoken, outlook, firstLook, weekly, daysLeft, LABELS, RECIPES };
 })();

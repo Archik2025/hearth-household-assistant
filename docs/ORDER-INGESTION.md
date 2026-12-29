@@ -11,8 +11,9 @@ This is the provider-neutral boundary between Gmail/marketplace adapters and Hea
 6. A partial delivery may add only the delivered amount, never the ordered amount.
 7. Cancelled, refunded, returned, unknown and ambiguous lines do not create stock automatically.
 8. Corrections must create compensating stock events, not erase history.
-9. Unknown expiry dates stay unknown. Do not infer shelf life from a product name.
-10. Route ambiguous units/product matches/statuses to user review.
+9. Unknown expiry dates stay unknown. Typical keeping times are only used to word a guess ("about 3 days", "probably finished"); they are never stored as a date or as stock.
+10. Leave ambiguous lines out of the pantry and show them in Orders, where a member can add them.
+11. A delivered grocery order is stocked in the same transaction that imports it, marked `estimated` until a member checks it. Correcting or cancelling adds `reversed` or `adjusted` events.
 
 ## Code
 - `src/domain/orders.mjs`: deterministic provider-neutral business rules.

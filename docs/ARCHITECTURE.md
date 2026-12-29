@@ -9,7 +9,7 @@ Installable PWA
 Supabase Auth + Postgres + Edge Functions
    |-- household membership + RLS
    |-- inventory ledger + shopping list
-   |-- order import/review pipeline
+   |-- order import, stocked automatically
    |-- encrypted provider credential handling
    |
    |-- Gmail OAuth / Gmail API
@@ -27,7 +27,7 @@ Deterministic backend: permissions, deduplication, order state, stock ledger
 - Inventory: append-only adjustment events plus current-balance projection.
 - Orders: provider references, normalized orders, line items and status events.
 - Connectors: provider-specific adapters behind a stable internal interface.
-- Review queue: low-confidence product, quantity or status decisions.
+- Corrections: members change how many of an item arrived (`fix_order_line`). `import_reviews` is only kept for orders from before migration 0009.
 - AI: optional assistive layer; uncertain output must be validated or confirmed.
 
 ## Order lifecycle

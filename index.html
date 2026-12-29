@@ -16,8 +16,11 @@
   <section id="welcome" class="welcome" hidden>
     <span class="brand"><img src="./icons/icon.svg" alt="" width="36" height="36"> Hearth</span>
     <p id="invited" class="notice" hidden>You’ve been invited to share a home on Hearth. Sign in to see who it’s from.</p>
-    <h1>Know what’s in your kitchen</h1>
-    <p>Hearth reads your Swiggy Instamart delivery emails, so it knows what you have, what to use first and what to buy.</p>
+    <h1>Know what to buy and what to use up</h1>
+    <p>Hearth reads your Swiggy Instamart delivery emails and works out the rest. You don’t have to keep track of anything.</p>
+    <div class="sample" role="img" aria-label="Example: you buy onions about every 10 days, and you’re probably out. Use the tomatoes soon."><small>For example</small>
+      <div><img src="./img/onion.webp" alt="" width="44" height="44"><span>You buy onions about every 10 days, and you’re probably out.</span></div>
+      <div><img src="./img/tomato.webp" alt="" width="44" height="44"><span>Use the tomatoes soon.</span></div></div>
     <button class="primary wide" id="signInGmail" type="button">Continue with Google</button>
     <button class="quiet wide" id="signInOnly" type="button">Sign in without connecting Gmail</button>
     <p class="muted small">Google will ask to let Hearth read your email. Hearth only looks for Swiggy order emails, and it can’t send, change or delete anything. <a href="./privacy.html">Privacy</a></p>
@@ -25,9 +28,8 @@
 
   <section id="today" class="tab" hidden>
     <div class="title"><h1>Home</h1><div class="tools">
-      <button id="openOrders" class="icon" type="button" aria-label="Orders"><svg class="ic"><use href="./icons/ui.svg#receipt"/></svg><span id="ordersBadge" class="badge" hidden></span></button>
+      <button id="openOrders" class="icon" type="button" aria-label="Orders"><svg class="ic"><use href="./icons/ui.svg#receipt"/></svg></button>
       <button id="openSettings" class="avatars" type="button" aria-label="Settings and people"></button></div></div>
-    <button id="logMeal" class="field" type="button"><svg class="ic"><use href="./icons/ui.svg#cooking-pot"/></svg><span>What did you cook?</span></button>
     <div id="todayPrompt"></div>
     <div id="todayBody"></div>
   </section>
@@ -43,8 +45,10 @@
   </section>
 
   <section id="recipes" class="tab" hidden>
+    <button class="back" type="button" data-back><svg class="ic"><use href="./icons/ui.svg#chevron-left"/></svg>Home</button>
     <div class="title"><h1>Recipes</h1><button class="icon" id="addRecipe" type="button" aria-label="Add a recipe"><svg class="ic"><use href="./icons/ui.svg#plus"/></svg></button></div>
     <label class="field"><svg class="ic"><use href="./icons/ui.svg#search"/></svg><input id="recipeSearch" type="search" placeholder="Search recipes or ingredients" aria-label="Search recipes or ingredients"></label>
+    <button id="logMeal" class="quiet wide" type="button" style="margin-top:10px">I cooked something</button>
     <div id="recipeList"></div>
   </section>
 
@@ -87,12 +91,9 @@
 <nav id="tabs" aria-label="Main" hidden>
   <button type="button" data-tab="today"><svg class="ic"><use href="./icons/ui.svg#house"/></svg>Home</button>
   <button type="button" data-tab="pantry"><svg class="ic"><use href="./icons/ui.svg#refrigerator"/></svg>Pantry</button>
-  <button type="button" data-add aria-label="Add"><span class="plus"><svg class="ic"><use href="./icons/ui.svg#plus"/></svg></span></button>
-  <button type="button" data-tab="recipes"><svg class="ic"><use href="./icons/ui.svg#book-open"/></svg>Recipes</button>
   <button type="button" data-tab="shopping"><svg class="ic"><use href="./icons/ui.svg#shopping-cart"/></svg>Shopping</button>
 </nav>
 
-<dialog id="addDialog" aria-label="Add"><div class="title"><h2>Add</h2><button type="button" class="icon" data-close aria-label="Close"><svg class="ic"><use href="./icons/ui.svg#x"/></svg></button></div><div id="addMenu" class="card"></div></dialog>
 <dialog id="itemDialog" aria-labelledby="itemTitle"><form id="itemForm" method="dialog">
   <div class="title"><h2 id="itemTitle">Add an item</h2><button type="button" class="icon" data-close aria-label="Close"><svg class="ic"><use href="./icons/ui.svg#x"/></svg></button></div>
   <label>Name<input id="itemName" required maxlength="80" placeholder="Tomatoes"></label>

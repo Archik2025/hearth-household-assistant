@@ -35,8 +35,12 @@ reset role;
 do $$ begin
   assert (select count(*) from public.imported_orders) = 2, 'old row completed, not duplicated';
   assert (select count(*) from public.order_lines) = 3;
-  assert (select count(*) from public.stock_events) = 0, 'import never creates stock';
+  assert (select count(*) from public.stock_events) = 2, 'delivered groceries are stocked, meals are not';
 end $$;
+-- Start again from an order that waits for a member, as orders skipped or imported before 0009 do.
+delete from public.stock_events; delete from public.inventory_batches;
+update public.order_lines set delivered_quantity = 0, line_status = 'needs_review', confidence = 'needs_review';
+insert into public.import_reviews(household_id, imported_order_id, reason) select household_id, id, 'Confirm' from public.imported_orders where order_type = 'grocery';
 select id as grocery from public.imported_orders where provider_order_id = '1001' \gset
 select id as meal from public.imported_orders where provider_order_id = '2002' \gset
 select id as beans from public.order_lines where product_name = 'Beans' \gset
