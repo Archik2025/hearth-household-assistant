@@ -8,3 +8,8 @@ alter default privileges in schema public grant execute on functions to anon, au
 -- Supabase installs extensions outside the public schema.
 create schema extensions; grant usage on schema extensions to anon, authenticated, service_role;
 create extension pgcrypto schema extensions;
+
+-- Stands in for pg_net: remembers what would have been sent.
+create schema net; create table net.sent(url text, body jsonb, headers jsonb);
+create function net.http_post(url text, body jsonb default '{}', params jsonb default '{}', headers jsonb default '{}', timeout_milliseconds integer default 5000)
+returns bigint language sql as $$ insert into net.sent values (url, body, headers); select 1::bigint $$;

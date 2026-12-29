@@ -1,4 +1,6 @@
-// Finds Swiggy order emails in the member's Gmail and stores them for review. Never creates stock.
+// Finds Swiggy order emails in a member's Gmail and stores them; the database stocks delivered groceries.
+// Started by the member (their sign-in token) or by the four-hourly background check (x-hearth-job).
+// Deployed without the platform's own token check, because the background check has no user: both are checked here.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { parseOrderEmail } from "./parser.mjs";
@@ -31,7 +33,8 @@ async function encrypt(value: string, keyB64: string) {
   return JSON.stringify({ v: 1, iv: toB64url(iv), data: toB64url(new Uint8Array(data)) });
 }
 
-const expired = () => json(409, { error: "gmail_token_expired", detail: "Google access has expired. Reconnect Gmail to check for new orders." });
+// renew: only a fresh consent on Google's screen brings back lasting access.
+const expired = (renew = false) => json(409, { error: "gmail_token_expired", renew, detail: "Google access has expired. Reconnect Gmail to check for new orders." });
 
 // deno-lint-ignore no-explicit-any
 async function accessToken(admin: any, account: any, encryptionKey: string): Promise<string | null> {
@@ -50,6 +53,11 @@ async function accessToken(admin: any, account: any, encryptionKey: string): Pro
   const token = await res.json().catch(() => ({}));
   if (!res.ok || !token.access_token) {
     console.error("gmail token refresh failed", res.status, token.error ?? "");
+    // Google has ended this permission. Forget it, so the background check stops trying.
+    if (token.error === "invalid_grant") {
+      account.refresh_token_ciphertext = null;
+      await admin.from("connected_accounts").update({ refresh_token_ciphertext: null }).eq("id", account.id);
+    }
     return null;
   }
   await admin.from("connected_accounts").update({
@@ -63,32 +71,40 @@ async function accessToken(admin: any, account: any, encryptionKey: string): Pro
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return json(405, { error: "method_not_allowed" });
-  const auth = req.headers.get("Authorization") || "";
-  if (!auth.startsWith("Bearer ")) return json(401, { error: "unauthorized" });
-
   const url = Deno.env.get("SUPABASE_URL")!;
   const publishable = JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS") || "{}").default;
   const adminKey = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") || "{}").default;
   const encryptionKey = Deno.env.get("HEARTH_TOKEN_ENCRYPTION_KEY");
   if (!url || !publishable || !adminKey || !encryptionKey) return json(500, { error: "server_configuration_missing" });
-
-  const { data: userData, error: userError } = await createClient(url, publishable).auth.getUser(auth.slice(7));
-  if (userError || !userData.user) return json(401, { error: "invalid_user_session" });
-  const body = await req.json().catch(() => null);
-  if (!body?.household_id) return json(400, { error: "household_required" });
-
   const admin = createClient(url, adminKey, { auth: { persistSession: false } });
-  const { data: member } = await admin.from("household_members").select("household_id")
-    .eq("household_id", body.household_id).eq("user_id", userData.user.id).maybeSingle();
-  if (!member) return json(403, { error: "household_membership_required" });
-  const { data: account } = await admin.from("connected_accounts").select("*")
-    .eq("household_id", body.household_id).eq("user_id", userData.user.id).eq("provider", "gmail").eq("status", "connected").maybeSingle();
+  const body = await req.json().catch(() => null);
+  const job = req.headers.get("x-hearth-job"), bearer = req.headers.get("Authorization") || "";
+
+  // deno-lint-ignore no-explicit-any
+  let account: any;
+  if (job) {
+    const { data: known } = await admin.rpc("is_job_key", { p_key: job });
+    if (known !== true) return json(401, { error: "unauthorized" });
+    ({ data: account } = await admin.from("connected_accounts").select("*")
+      .eq("id", body?.account_id).eq("provider", "gmail").eq("status", "connected").maybeSingle());
+  } else {
+    if (!bearer.startsWith("Bearer ")) return json(401, { error: "unauthorized" });
+    const { data: userData, error: userError } = await createClient(url, publishable).auth.getUser(bearer.slice(7));
+    if (userError || !userData.user) return json(401, { error: "invalid_user_session" });
+    if (!body?.household_id) return json(400, { error: "household_required" });
+    const { data: member } = await admin.from("household_members").select("household_id")
+      .eq("household_id", body.household_id).eq("user_id", userData.user.id).maybeSingle();
+    if (!member) return json(403, { error: "household_membership_required" });
+    ({ data: account } = await admin.from("connected_accounts").select("*")
+      .eq("household_id", body.household_id).eq("user_id", userData.user.id).eq("provider", "gmail").eq("status", "connected").maybeSingle());
+  }
   if (!account) return json(404, { error: "gmail_not_connected", detail: "Connect Gmail first." });
+  const household = account.household_id;
 
   let token: string | null;
   try { token = await accessToken(admin, account, encryptionKey); }
   catch { return json(500, { error: "gmail_token_unavailable", detail: "The saved Gmail connection could not be read. Reconnect Gmail." }); }
-  if (!token) return expired();
+  if (!token) return expired(!account.refresh_token_ciphertext);
   const headers = { Authorization: `Bearer ${token}` };
 
   const ids: string[] = [];
@@ -105,7 +121,7 @@ Deno.serve(async (req: Request) => {
 
   // Emails already read in an earlier scan are not downloaded again.
   const { data: known, error: knownError } = await admin.from("imported_orders").select("provider_message_id")
-    .eq("household_id", body.household_id).eq("provider", "gmail").not("provider_order_id", "is", null).limit(5000);
+    .eq("household_id", household).eq("provider", "gmail").not("provider_order_id", "is", null).limit(5000);
   if (knownError) return json(500, { error: "order_lookup_failed" });
   const seen = new Set((known || []).map((row: { provider_message_id: string }) => row.provider_message_id));
   const fresh = ids.filter((id) => !seen.has(id));
@@ -127,10 +143,11 @@ Deno.serve(async (req: Request) => {
   orders.sort((a, b) => a.received_at.localeCompare(b.received_at));
   for (const order of orders) {
     const { data, error } = await admin.rpc("import_provider_order", {
-      p_household: body.household_id, p_account: account.id, p_provider: "gmail", p_order: order,
+      p_household: household, p_account: account.id, p_provider: "gmail", p_order: order,
     });
     if (error) { counts.failed++; console.error("order import failed", error.code); }
     else counts[data as "imported" | "updated" | "duplicate" | "skipped"]++;
   }
+  await admin.from("connected_accounts").update({ checked_at: new Date().toISOString() }).eq("id", account.id);
   return json(200, { ok: true, scanned: ids.length, ...counts });
 });

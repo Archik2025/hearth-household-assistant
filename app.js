@@ -63,7 +63,7 @@ async function callFunction(name, body) {
   const { data, error } = await client.functions.invoke(name, { body });
   if (!error) return data;
   const detail = error.context?.json ? await error.context.json().catch(() => null) : null;
-  throw Object.assign(new Error(detail?.detail || detail?.error || error.message), { code: detail?.error });
+  throw Object.assign(new Error(detail?.detail || detail?.error || error.message), { code: detail?.error, renew: detail?.renew });
 }
 
 /* ---------- Loading ---------- */
@@ -84,7 +84,7 @@ async function loadShopping() {
   renderShopping();
 }
 async function loadGmail() {
-  gmail = must(await client.from("connected_accounts").select("account_label,status").eq("household_id", home).eq("user_id", user.id).eq("provider", "gmail").maybeSingle());
+  gmail = must(await client.from("connected_accounts").select("account_label,status,checked_at").eq("household_id", home).eq("user_id", user.id).eq("provider", "gmail").maybeSingle());
   renderSettings();
 }
 async function loadMembers() {
@@ -162,6 +162,7 @@ function promptCards() {
   const fresh = first ? [] : justAdded();
   if (fresh.length) { const count = fresh.flatMap(order => order.order_lines).filter(added).length;
     cards.push(`<div class="card"><button class="row" type="button" data-fix><span class="thumb">${ic("receipt")}</span><span class="grow"><b>${plural(count, "item")} added from your delivery</b><small>Something wrong? Change it here</small></span>${ic("chevron-right")}</button></div>`); }
+  if (!first && pantry.length && canMessage() && Notification.permission === "default" && !localStorage.getItem("hearth_weekly_asked")) cards.push(`<div class="card"><div class="row"><span class="thumb">${ic("bell")}</span><span class="grow"><b>One message a week?</b><small>What to use up and what to buy, on Saturdays</small></span><button class="icon" type="button" data-weekly-no aria-label="No weekly message">${ic("x")}</button><button class="add" type="button" data-weekly>Yes</button></div></div>`);
   if (stale()) cards.push(`<div class="card"><button class="row" type="button" data-connect><span class="thumb">${ic("receipt")}</span><span class="grow"><b>Reconnect Gmail</b><small>Google’s permission ran out, so new deliveries aren’t coming in</small></span>${ic("chevron-right")}</button></div>`);
   return cards.join("");
 }
@@ -452,12 +453,13 @@ async function scan(quiet) {
   try {
     const result = await callFunction("gmail-import", { household_id: home });
     localStorage.setItem("hearth_last_scan", String(Date.now()));
-    await Promise.all([loadPantry(), loadOrders()]);
+    await Promise.all([loadPantry(), loadOrders(), loadGmail()]);
     const problems = result.unreadable + result.failed;
     setStatus((result.imported ? `${plural(result.imported, "new order")} found.` : "No new orders.") + (problems ? ` ${plural(problems, "email")} couldn’t be read.` : ""));
   } catch (error) {
     setStatus("");
     if (error.code === "gmail_token_expired") {
+      if (error.renew) localStorage.removeItem("hearth_gmail_granted"); // Google must show its consent screen again.
       if (!quiet) return startGoogle(true);
       setStatus(EXPIRED);
     } else if (error.code === "gmail_not_connected") { await loadGmail(); }
@@ -484,16 +486,44 @@ async function addShopping(name, silent) {
 /* ---------- Settings, tabs ---------- */
 function renderSettings() {
   $("accountEmail").textContent = user?.email || "";
-  $("gmailState").textContent = connected() ? `Reading Swiggy orders from ${gmail.account_label}` : "Not connected";
+  $("gmailState").textContent = connected() ? `Reading Swiggy orders from ${gmail.account_label}${gmail.checked_at ? `. Last checked ${shortDate(gmail.checked_at)}, ${new Date(gmail.checked_at).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" })}` : ""}` : "Not connected";
   const me = members.find(member => member.user_id === user?.id);
   $("invite").hidden = !["owner", "admin"].includes(me?.role);
   $("members").innerHTML = members.map(member => {
     const mine = member === me, button = members.length < 2 ? "" : mine ? "Leave" : me?.role === "owner" ? "Remove" : "";
     return `<li class="row"><span class="grow">${esc(member.name)}${mine ? " (you)" : ""}</span>${button ? `<button class="quiet" type="button" data-member="${member.user_id}" aria-label="${button} ${esc(member.name)}">${button}</button>` : ""}</li>`;
   }).join("");
+  renderWeekly().catch(() => {});
   $("gmailDisconnect").hidden = !connected();
   $("gmailButton").textContent = connected() ? "Reconnect" : "Connect";
 }
+/* ---------- Weekly message ---------- */
+// The choice belongs to this browser. iPhones offer notifications only to apps on the Home Screen.
+const canMessage = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+const subscription = async () => canMessage() ? (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription() : null;
+async function renderWeekly() {
+  const on = Boolean(await subscription()) && Notification.permission === "granted";
+  $("weekly").textContent = on ? "Turn off" : "Turn on"; $("weekly").dataset.on = on ? "1" : "";
+  $("weekly").hidden = !canMessage();
+  $("weeklyNote").textContent = canMessage() ? "What to use up and what to buy, on Saturday mornings" : /iPhone|iPad/.test(navigator.userAgent) ? "On iPhone, tap Share, then Add to Home Screen. Open Hearth from there to turn this on" : "This browser can’t show notifications";
+}
+async function weeklyOn() {
+  localStorage.setItem("hearth_weekly_asked", "1");
+  if (await Notification.requestPermission() !== "granted") { renderToday(); throw new Error("Notifications are blocked for Hearth. Allow them in your browser’s site settings, then try again."); }
+  const { key } = await callFunction("weekly-message", { action: "key" });
+  const worker = await navigator.serviceWorker.ready;
+  const made = await worker.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }), { endpoint, keys } = made.toJSON();
+  const { error } = await client.rpc("save_push", { p_endpoint: endpoint, p_p256dh: keys.p256dh, p_auth: keys.auth });
+  if (error) { await made.unsubscribe(); throw new Error(error.message); }
+  toast("Weekly message is on"); renderToday(); await renderWeekly();
+  callFunction("weekly-message", { action: "hello" }).catch(() => {}); // Shows right away what it looks like.
+}
+async function weeklyOff() {
+  const made = await subscription();
+  if (made) { await client.rpc("remove_push", { p_endpoint: made.endpoint }); await made.unsubscribe(); }
+  await renderWeekly();
+}
+
 /* ---------- Sharing a home ---------- */
 const INVITE = "hearth_invite";
 const firstName = member => member.name.split(" ")[0];
@@ -556,7 +586,8 @@ async function disconnectGmail() {
 async function deleteData() {
   let result;
   try { result = await callFunction("account", { action: "delete_data" }); } finally { $("deleteDialog").close(); }
-  for (const key of ["hearth_gmail_granted", "hearth_last_scan", "hearth_snooze", "hearth_asked", "hearth_first_look", LOCAL_KEY]) localStorage.removeItem(key);
+  for (const key of ["hearth_gmail_granted", "hearth_last_scan", "hearth_snooze", "hearth_asked", "hearth_first_look", "hearth_weekly_asked", LOCAL_KEY]) localStorage.removeItem(key);
+  await subscription().then(made => made?.unsubscribe()).catch(() => {});
   sessionStorage.clear();
   await client.auth.signOut({ scope: "local" }).catch(() => {});
   await onSession(null);
@@ -651,8 +682,9 @@ const pantryItem = id => pantry.find(item => item.id === id);
 function wire() {
   onClick("signInGmail", () => startGoogle(true));
   onClick("signInOnly", () => startGoogle(false));
-  onClick("signOut", async () => { const { error } = await client.auth.signOut({ scope: "local" }); if (error) throw error; localStorage.removeItem("hearth_last_scan"); sessionStorage.removeItem("hearth_tab"); });
+  onClick("signOut", async () => { await weeklyOff().catch(() => {}); const { error } = await client.auth.signOut({ scope: "local" }); if (error) throw error; localStorage.removeItem("hearth_last_scan"); sessionStorage.removeItem("hearth_tab"); });
   onClick("gmailButton", () => startGoogle(true));
+  onClick("weekly", async () => { if ($("weekly").dataset.on) { await weeklyOff(); toast("Weekly message is off"); } else await weeklyOn(); });
   onClick("invite", openInvite);
   onClick("shareInvite", () => navigator.share({ title: "Hearth", text: "Join our home on Hearth", url: $("inviteLink").value }).catch(error => { if (error.name !== "AbortError") throw error; }));
   onClick("copyInvite", async () => {
@@ -673,6 +705,8 @@ function wire() {
   delegate("todayPrompt", "click", {
     ...prompts,
     scan: () => scan(false),
+    "weekly-no": () => { localStorage.setItem("hearth_weekly_asked", "1"); renderToday(); },
+    weekly: weeklyOn,
     yes: button => answer(button.dataset.yes, true),
     no: button => answer(button.dataset.no, false),
     fix: () => { for (const order of justAdded()) { openOrders.add(order.id); snooze("seen:" + order.id, 3); } renderOrders(); showTab("orders"); },

@@ -24,7 +24,19 @@ Hearth helps a household understand what it owns, what is running low, what is e
 
 Household data is stored in Supabase and protected by row-level security. "Continue with Google" signs in, connects Gmail (read-only), and scans the last 90 days for Swiggy order emails. Delivered groceries enter the pantry by themselves; advertising leaflets, restaurant meals and cancelled orders do not. An email whose items don't add up to the printed total is not imported, and is counted as unreadable.
 
-Google access lasts about an hour. After that, "Check for new orders" goes through Google again, unless the Edge Function secrets `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set, which lets the importer renew access itself.
+Google access lasts about an hour. The Edge Function secrets `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` let the importer renew it by itself. Without them, background checks can't work and "Check for new orders" goes through Google again.
+
+### Background jobs
+
+Migration `0010_background_checks.sql` uses `pg_cron` and `pg_net`:
+
+- `hearth-scan` (twice an hour) asks `gmail-import` to check each connected Gmail about every four hours.
+- `hearth-weekly` (Saturday 10:00 in India) asks `weekly-message` to notify homes that turned it on. It uses the same rules as the Home screen (`kitchen.js`).
+- `hearth-tidy` clears old job records.
+
+The jobs prove who they are with a random key made inside the database (`private.job_settings`). It can only start these jobs. The keys that sign notifications are made by `weekly-message` on first use and stored encrypted.
+
+`gmail-import` and `weekly-message` are deployed with `verify_jwt` off, because jobs have no user. Both check the job key or the member's sign-in themselves. The live entry file only imports `index.ts` from this repository at a fixed commit, so change that commit to release a new version.
 
 The direct Swiggy connection has server code but is not offered in the app, because it needs Swiggy's approval.
 
@@ -45,7 +57,7 @@ Open http://localhost:8000.
 Run automated tests:
 
 ```bash
-node --test src/domain/*.test.mjs src/connectors/*.test.mjs src/pwa/*.test.mjs supabase/functions/gmail-import/*.test.mjs
+node --test src/domain/*.test.mjs src/connectors/*.test.mjs src/pwa/*.test.mjs supabase/functions/*/*.test.mjs
 node --check app.js
 node --check kitchen.js
 node --check sw.js
@@ -54,7 +66,7 @@ node --check sw.js
 Database rules are tested on an empty scratch PostgreSQL database, never the live one:
 
 ```bash
-for f in supabase/tests/scratch_setup.sql supabase/migrations/*.sql supabase/tests/order_review.sql supabase/tests/delete_member_data.sql supabase/tests/share_home.sql supabase/tests/recipes_and_levels.sql supabase/tests/automatic_pantry.sql; do psql -v ON_ERROR_STOP=1 -f "$f" || break; done
+for f in supabase/tests/scratch_setup.sql supabase/migrations/*.sql supabase/tests/order_review.sql supabase/tests/delete_member_data.sql supabase/tests/share_home.sql supabase/tests/recipes_and_levels.sql supabase/tests/automatic_pantry.sql supabase/tests/background.sql; do psql -v ON_ERROR_STOP=1 -f "$f" || break; done
 ```
 
 ## Project documentation
