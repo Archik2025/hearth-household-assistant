@@ -72,7 +72,7 @@ test("sign-in parameters are not written to cache keys", async () => {
 });
 
 test("upgrading from a broken worker clears its cache and reloads stuck pages once", async () => {
-  const sw = loadWorker({ cacheNames: ["hearth-shell-v3", "hearth-shell-v21", "other"], pages: [BASE + "#", BASE + "#access_token=x"] });
+  const sw = loadWorker({ cacheNames: ["hearth-shell-v3", "hearth-shell-v22", "other"], pages: [BASE + "#", BASE + "#access_token=x"] });
   await sw.activate();
   assert.deepEqual(sw.deleted, ["hearth-shell-v3"]);
   assert.deepEqual(sw.navigated, [BASE]);

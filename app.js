@@ -235,9 +235,12 @@ function openMeal(id) {
   const missing = new Set(found.missing), line = (text, state) => `<li class="${state === "need" ? "gap" : state ? "" : "extra"}">${ic(state === "need" ? "shopping-cart" : state === "have" ? "check" : "leaf")}<span>${esc(text)}${state === "need" ? "<small> to buy</small>" : ""}</span></li>`;
   const lines = found.own ? found.ingredients.map(text => { const { key } = identify(text); return line(text, missing.has(key) ? "need" : found.needs.includes(key) ? "have" : ""); })
     : [...found.uses.map(item => line(shortName(item.product_name), "have")), ...found.missing.map(key => line(LABELS[key], "need"))];
+  // The steps name optional ingredients too. Say which of those aren't at home, so nobody goes looking for them.
+  const used = new Set(found.uses.map(item => identify(item.product_name).key)), steps = found.steps.join(" ").toLowerCase();
+  const skip = found.own ? [] : found.extras.filter(key => !used.has(key)).map(key => LABELS[key].toLowerCase()).filter(name => steps.includes(name));
   $("mealBody").innerHTML = `${sheetTitle(found.name)}<p class="muted">${esc(mealNote(found))}</p>
     ${found.source_url ? `<p style="margin-top:10px"><a href="${esc(found.source_url)}" target="_blank" rel="noopener noreferrer">Open the original recipe</a></p>` : ""}
-    ${lines.length ? `<h3>Ingredients</h3><ul class="have">${lines.join("")}</ul>${found.own ? "" : '<p class="muted small">Plus oil, salt and everyday spices.</p>'}` : ""}
+    ${lines.length ? `<h3>Ingredients</h3><ul class="have">${lines.join("")}</ul>${found.own ? "" : `<p class="muted small">Plus oil, salt and everyday spices.${skip.length ? ` You can leave out: ${esc(skip.join(", "))}.` : ""}</p>`}` : ""}
     ${found.missing.length ? '<button class="quiet wide" style="margin-top:10px" type="button" data-missing>Add missing to shopping list</button>' : ""}
     ${found.steps.length ? `<h3>Steps</h3><ol class="plain">${found.steps.map(step => `<li>${esc(step)}</li>`).join("")}</ol>` : ""}
     <div class="stackless"><button class="primary wide" type="button" data-cooked>I cooked this</button>${found.own ? '<button class="link" type="button" data-edit-recipe>Edit recipe</button>' : ""}</div>`;
