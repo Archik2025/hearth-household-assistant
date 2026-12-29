@@ -225,7 +225,7 @@ function renderToday() {
   $("todayPrompt").innerHTML = promptCards();
   $("todayBody").innerHTML = (first.length ? head("Use soon", '<button class="link" type="button" data-go="pantry">See pantry</button>') + `<div class="grid">${first.map(({ item }) => {
       const state = freshness(item);
-      return `<button class="pick" type="button" data-item="${item.id}">${thumb(item.product_name)}<b>${esc(plainName(item.product_name))}</b><small class="${state.tone}">${esc(state.short)}</small></button>`;
+      return `<button class="pick" type="button" data-item="${item.id}">${thumb(item.product_name)}<b>${esc(plainName(item.product_name))}</b><small class="${state.tone}">${esc(state.short.replace("About ", "~"))}</small></button>`;
     }).join("")}</div>` : "")
     + (buy.length ? head("Time to buy", buy.length > 1 ? '<button class="link" type="button" data-buy-these>Add all</button>' : "") + `<div class="grid buy">${buy.map(row => `<button class="pick" type="button" data-buy="${esc(row.name)}" aria-label="Add ${esc(row.name)} to the shopping list">${thumb(row.name)}<b>${esc(plainName(row.name))}</b>${ic("plus")}</button>`).join("")}</div>` : "")
     + (pantry.length && !first.length && !buy.length && !unsure.size ? '<div class="empty"><b>Nothing to buy or use up today.</b></div>' : "")
