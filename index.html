@@ -39,7 +39,6 @@
     <div id="pantryPrompt"></div>
     <div id="pantryTools" hidden>
       <label class="field"><svg class="ic"><use href="./icons/ui.svg#search"/></svg><input id="search" type="search" aria-label="Search your pantry"></label>
-      <div id="filters" class="chips" role="group" aria-label="Show"></div>
     </div>
     <div id="pantryList"></div>
   </section>
@@ -89,6 +88,7 @@
   </section>
 </main>
 
+<div id="pickBar" role="region" aria-label="Chosen items" hidden><div class="row"><b id="pickCount" aria-live="polite"></b><button class="link" id="pickMore" type="button">Details</button></div><div class="two"><button class="quiet" id="pickDone" type="button">Used up</button><button class="primary" id="pickBuy" type="button">Used up, buy more</button></div></div>
 <nav id="tabs" aria-label="Main" hidden>
   <button type="button" data-tab="today"><svg class="ic"><use href="./icons/ui.svg#house"/></svg>Home</button>
   <button type="button" data-tab="pantry"><svg class="ic"><use href="./icons/ui.svg#refrigerator"/></svg>Pantry</button>

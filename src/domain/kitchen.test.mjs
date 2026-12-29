@@ -128,3 +128,7 @@ test("first look and weekly message are plain sentences, and stay quiet when the
   assert.equal(weekly([], [item("Rice")], [], now), "");
   assert.deepEqual(["Farm Eggs | Pack of 12", "Aashirvaad Atta 5 kg", "Dal", "Papaya (Semi-ripe)"].map(spoken), ["eggs", "Aashirvaad Atta", "dal", "Papaya"]);
 });
+
+test("small labels say what it is, without the brand", () => {
+  for (const [name, label] of [["Tata Sampann Unpolished Toor Dal 1 kg", "Toor Dal"], ["SUPREME HARVEST Kasuri Methi", "Kasuri Methi"], ["Tata Salt", "Salt"], ["Onion (Eerulli)", "Onion"], ["Kitkat Chunky Bar", "Kitkat Chunky Bar"], ["Amul", "Amul"], ["NOICE Pure", "NOICE Pure"]]) assert.equal(HearthKitchen.plainName(name), label);
+});

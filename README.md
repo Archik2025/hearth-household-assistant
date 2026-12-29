@@ -7,7 +7,7 @@ Hearth helps a household understand what it owns, what is running low, what is e
 ## What is in this repository now
 
 - Installable PWA: shared pantry, orders, and shopping list, stored in Supabase per household.
-- Home screen: what to use soon, what to buy, and at most three quick "Still have onions? Yes / No" questions a day. Bottom bar: Home, Pantry, Shopping.
+- Home screen: what to use soon, what to buy, and one "Anything used up?" check at most every three days: tap the pictures of what is gone, and the rest is kept. The pantry works the same way. Bottom bar: Home, Pantry, Shopping.
 - Automatic pantry: delivered groceries are added in the same transaction that imports the order (`0009_automatic_pantry.sql`). A member only corrects mistakes, in Orders (`fix_order_line`).
 - Estimates: `estimate` in `kitchen.js` guesses what is running low or finished from how often the home buys it, or a typical figure when there is no rhythm. Guesses are worked out in the browser, always worded "probably", and never written to the ledger. An amount, a "yes" or an expiry date from a member always wins. All plain rules, with no AI.
 - Recipes: 38 built in, plus the home's own (typed, or saved as a link). "I cooked this" records the meal and what is left, in one transaction (`log_meal`).

@@ -3,9 +3,9 @@
   // First match wins, so packaged and flavoured products are recognised before raw ingredients
   // ("Cream & Onion chips" is a snack, not an onion). days = how long it typically keeps; an estimate.
   const RULES = [
-    ["home", null, /\b(flyer|wipes?|tissues?|toothbrush|toothpaste|incense|agarbatti|cigarettes?|gold flake|marlboro|\d+ sticks|flex box|socket|charger|cable|bulb|battery|batteries|trunks?|socks|t-?shirt|soap|shampoo|detergent|cleaner|string lights?|lights?|diya|toran|incense|puja|cutlery|gift set|extension board|power plate|dishwash|handwash|sanitary|diapers?|napkins?|foil|garbage)\b/],
+    ["home", null, /\b(flyer|wipes?|tissues?|toothbrush|toothpaste|incense|agarbatti|cigarettes?|gold flake|marlboro|\d+ sticks|flex box|socket|charger|cable|bulb|battery|batteries|trunks?|socks|t-?shirt|soap|shampoo|detergent|surf excel|ariel|vim|harpic|lizol|comfort|cleaner|string lights?|lights?|diya|toran|incense|puja|cutlery|gift set|extension board|power plate|dishwash|handwash|sanitary|diapers?|napkins?|foil|garbage)\b/],
     ["other", "noodles", /\bnoodles?\b/, "Noodles"],
-    ["snack", null, /\b(chips|crisps|namkeens?|popcorn|biscuits?|cookies?|chocolates?|candy|candies|ladoos?|chakli|bhaja|nimki|sev|bhujia|kombucha|soft drink|cola|soda|juice|snacks?|kitkat|snickers|pringles|lay's|bar|cake|ice cream|roasted peanuts?|dry fruit|rusk|ginger ale|chikki|makhana|khakhra|muesli)\b/],
+    ["snack", null, /\b(chips|crisps|namkeens?|popcorn|cheetos|good day|crackers?|date bites|biscuits?|cookies?|chocolates?|candy|candies|ladoos?|chakli|bhaja|nimki|sev|bhujia|kombucha|soft drink|cola|soda|juice|snacks?|kitkat|snickers|pringles|lay's|bar|cake|ice cream|roasted peanuts?|dry fruit|rusk|ginger ale|chikki|makhana|khakhra|muesli)\b/],
     ["basics", "gingergarlic", /\bginger[ -]*(and |& )?garlic paste\b/, "Ginger garlic paste"],
     ["basics", null, /\b(ketchup|sauce|pickle|jam|mayonnaise|honey|sugar|salt|tea|coffee)\b/],
     ["basics", "peanutbutter", /\bpeanut butter\b/, "Peanut butter"],
@@ -133,6 +133,13 @@
     if (kind === "fresh" && key !== "fruit") return LABELS[key];
     const text = String(name).replace(/\([^)]*\)/g, " ").split(/\||, /)[0].replace(new RegExp(SIZE, "gi"), " ").replace(new RegExp(COUNT, "gi"), " ").replace(/[\s\-–,]+$/, "").replace(/\s+/g, " ").trim();
     return text || String(name);
+  }
+  // For small labels: what it is, without the brand and the praise. The full name stays in the item's details.
+  const BRANDS = /^(supreme harvest|urban harvest|tata sampann|india gate|true elements|sweet karam coffee|open secret|go zero|karachi bakery|yoga ?bar|huber & holly|vs mani & co\.?|parry's white label|jk masale|milky mist|mother's recipe|britannia good day|britannia|sleepy owl|itc master chef|id fresh|noice|catch|fortune|daawat|amul|nandini|heritage|aashirvaad|everest|keya|bru|tata|farmley|mukharochak|bikano|cadbury|weikfield|ching's secret|yippee|hellmanns|d'lecta|beco|portronics|troovy|cycle|4700bc)\s+(?=\S)/i;
+  const PRAISE = /\b(super|pure|premium|unpolished|himalayan|superior|desi|health|classic|original|fresh|everyday|farm|homestyle|gift|pasteurised|refined|multipack|pouch)\b/gi;
+  function plainName(name) {
+    const short = shortName(name).replace(/[’‘]/g, "'").replace(/\s*\(.*$/, ""), plain = short.replace(BRANDS, "").replace(PRAISE, " ").replace(/\s+/g, " ").trim();
+    return /[a-z]{3}/i.test(plain) ? plain.charAt(0).toUpperCase() + plain.slice(1) : short;
   }
   const tidy = n => String(Math.round(n * 100) / 100);
   function measure(n, unit) {
@@ -282,5 +289,5 @@
     return [first.length ? `Use the ${list(first)} soon.` : "", low.length ? `You’re probably low on ${list(low)}.` : ""].filter(Boolean).join(" ");
   }
 
-  globalThis.HearthKitchen = { identify, keyOf, section, shortName, amountLeft, LEVELS, nearestLevel, isLow, useFirst, suggestMeals, matchAll, ownRecipe, habits, buyAgain, estimate, worthAsking, spoken, outlook, firstLook, weekly, daysLeft, LABELS, RECIPES };
+  globalThis.HearthKitchen = { identify, keyOf, section, shortName, plainName, amountLeft, LEVELS, nearestLevel, isLow, useFirst, suggestMeals, matchAll, ownRecipe, habits, buyAgain, estimate, worthAsking, spoken, outlook, firstLook, weekly, daysLeft, LABELS, RECIPES };
 })();

@@ -18,8 +18,10 @@ let client, user = null, home = null, gmail = null, scanning = false;
 let members = [];
 let pantry = [], orders = [], shopping = [];
 let recipes = [], cooked = [];
-let goneOpen = false, meal = null, detail = null, editingRecipe = null, filter = "all";
-const { identify, keyOf, section, shortName, amountLeft, LEVELS, nearestLevel, daysLeft, suggestMeals, matchAll, ownRecipe, habits, outlook, firstLook, spoken, LABELS, RECIPES } = window.HearthKitchen;
+let meal = null, detail = null, editingRecipe = null;
+const openParts = new Set(); // Folded pantry sections the member opened.
+const picked = new Set(); // Pantry ids chosen on the screen or sheet that is open.
+const { identify, keyOf, section, shortName, plainName, amountLeft, LEVELS, nearestLevel, daysLeft, suggestMeals, matchAll, ownRecipe, habits, outlook, firstLook, spoken, LABELS, RECIPES } = window.HearthKitchen;
 let view = outlook([], [], []); // What is probably at home, running low and finished. Refreshed before every render.
 let status = ""; // What the email check is doing or found.
 const openOrders = new Set();
@@ -116,6 +118,42 @@ const recipeThumb = recipe => thumb(LABELS[recipe.needs[0]] || recipe.name, reci
 const head = (title, action = "") => `<div class="head"><h2>${title}</h2>${action}</div>`;
 const card = rows => `<div class="card">${rows.join("")}</div>`;
 
+/* ---------- Picking: tap pictures, then one button for all of them ---------- */
+// Two packs of the same thing are one picture.
+function gather(items) {
+  const groups = new Map();
+  for (const item of items) { const name = shortName(item.product_name); groups.set(name, [...(groups.get(name) || []), item]); }
+  return [...groups].map(([name, same]) => ({ name, items: same, ids: same.map(item => item.id).join(" ") }));
+}
+const picture = ({ name, items, ids }, note) => `<button class="pick" type="button" data-choose="${ids}" aria-pressed="${items.every(item => picked.has(item.id))}">${thumb(items[0].product_name)}<b>${esc(plainName(name))}</b>${note ? `<small class="${note.tone}">${esc(note.short)}</small>` : ""}</button>`;
+const pictures = (items, note = () => null) => `<div class="grid">${gather(items).map(group => picture(group, note(group.items[0]))).join("")}</div>`;
+function choose(button) {
+  const ids = button.dataset.choose.split(" "), on = !picked.has(ids[0]);
+  for (const id of ids) on ? picked.add(id) : picked.delete(id);
+  for (const same of document.querySelectorAll("[data-choose]")) if (same.dataset.choose === button.dataset.choose) same.setAttribute("aria-pressed", String(on));
+}
+const pickedItems = () => pantry.filter(item => picked.has(item.id));
+const usedUpLabel = none => { const count = gather(pickedItems()).length; return count ? `Done, ${count} used up` : none; };
+async function setLeft(items, left, reason) {
+  const attempt = crypto.randomUUID();
+  await Promise.all(items.map(async item => must(await client.rpc("set_inventory_level", { p_batch_id: item.id, p_left: left(item), p_reason: reason, p_idempotency_key: `pick:${attempt}:${item.id}` }))));
+}
+async function useUp(items, buyMore) {
+  const groups = gather(items), names = buyMore ? groups.map(group => group.name).filter(name => !listed(name)) : [];
+  try {
+    await setLeft(items, () => 0, "Finished");
+    for (const name of names) await addShopping(name, true);
+  } finally { await loadPantry(); }
+  picked.clear(); renderPantry();
+  const what = groups.length === 1 ? groups[0].name : plural(groups.length, "item");
+  toast(`${what} used up${names.length ? ", added to your list" : ""}`, { label: "Undo", run: () => act(null, async () => {
+    await setLeft(items, item => Number(item.quantity), "Undo");
+    const rows = shopping.filter(row => !row.is_done && names.includes(row.name)).map(row => row.id);
+    if (rows.length) must(await client.from("shopping_items").delete().in("id", rows));
+    await Promise.all([loadPantry(), loadShopping()]);
+  }) });
+}
+
 /* ---------- Home: what to use, cook and buy ---------- */
 // "Still good" and "Have it" hide a suggestion on this device for a few days.
 const snoozes = () => { try { return JSON.parse(localStorage.getItem("hearth_snooze")) || {}; } catch { return {}; } };
@@ -143,10 +181,21 @@ function mealNote(found) {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 const mealRow = found => `<button class="row" type="button" data-meal="${esc(found.id || found.name)}">${recipeThumb(found)}<span class="grow"><b>${esc(found.name)}</b><small>${esc(mealNote(found))}</small></span>${ic("chevron-right")}</button>`;
-const ASKS_A_DAY = 3;
-const today = () => new Date().toLocaleDateString("en-CA");
-const asked = () => { const [day, count] = (localStorage.getItem("hearth_asked") || "").split(" "); return day === today() ? Number(count) : 0; };
-const question = () => asked() < ASKS_A_DAY ? view.ask.find(item => !snoozed("ask:" + item.id)) : null;
+// One check, not a queue of questions: everything Hearth is unsure about, at most every three days.
+function doubts() {
+  if (Date.now() - (Number(localStorage.getItem("hearth_asked")) || 0) < 3 * 864e5) return [];
+  const past = view.use.filter(row => !row.exact && row.left <= 0 && !kept(row.item)).map(row => row.item);
+  const names = new Set(gather([...view.ask, ...past]).slice(0, 8).map(group => group.name));
+  return view.here.filter(item => names.has(shortName(item.product_name)) && !view.guesses.get(item).sure);
+}
+async function finishCheck() {
+  const all = doubts(), gone = all.filter(item => picked.has(item.id)), still = all.filter(item => !picked.has(item.id));
+  await setLeft(still, item => Number(item.quantity), "Still have it");
+  for (const item of still) snooze("use:" + item.id, 3);
+  if (gone.length) await useUp(gone); else { await loadPantry(); toast("Thanks, all noted"); }
+  localStorage.setItem("hearth_asked", String(Date.now()));
+  renderToday();
+}
 // Deliveries that went into the pantry in the last day, so a mistake can be put right while it is fresh.
 const justAdded = () => orders.filter(order => order.order_type === "grocery" && order.status === "delivered" && Date.now() - new Date(order.delivered_at) < 2 * 864e5 && !snoozed("seen:" + order.id) && order.order_lines.some(added));
 function promptCards() {
@@ -154,14 +203,14 @@ function promptCards() {
   if (scanning && !orders.length) return `<div class="empty"><b>Reading your Swiggy order emails…</b><span class="muted">This takes up to a minute, only the first time.</span></div>`;
   if (first && orders.length) {
     const line = firstLook(orders, pantry, shopping), due = view.buy.slice(0, 3);
-    if (line) cards.push(`<div class="empty look"><h2>${esc(line)}</h2><span class="muted">From ${plural(orders.length, "order")} in the last 90 days, Hearth worked out what you probably have, what to use up and what to buy. It keeps itself up to date.</span>${due.length ? `<button class="primary" type="button" data-buy-all>Add ${esc(due.map(row => spoken(row.name)).join(", "))} to my list</button>` : ""}<button class="${due.length ? "link" : "quiet"}" type="button" data-seen-look>${due.length ? "Not now" : "Got it"}</button></div>`);
+    if (line) cards.push(`<div class="empty look"><h2>${esc(line)}</h2><span class="muted">Worked out from your last ${plural(orders.length, "order")}.</span>${due.length ? `<button class="primary" type="button" data-buy-all>Add ${esc(due.map(row => spoken(row.name)).join(", "))} to my list</button>` : ""}<button class="${due.length ? "link" : "quiet"}" type="button" data-seen-look>${due.length ? "Not now" : "Got it"}</button></div>`);
   }
   if (!pantry.length && !orders.length) return `<div class="empty"><span>${connected() ? "No Instamart deliveries found yet. New ones appear here by themselves." : "Connect Gmail once. Hearth reads your Instamart delivery emails and tells you what to buy and what to use up."}</span>${connected() ? '<button class="quiet" type="button" data-scan>Check again</button>' : '<button class="primary" type="button" data-connect>Connect Gmail</button>'}</div>`;
-  const item = first ? null : question(); // One thing at a time.
-  if (item) cards.push(`<div class="card ask"><div class="row">${thumb(item.product_name)}<span class="grow"><b>Still have ${esc(spoken(item.product_name))}?</b><small>Bought ${shortDate(item.added_at)}</small></span><button class="add" type="button" data-yes="${item.id}">Yes</button><button class="add" type="button" data-no="${item.id}">No</button></div></div>`);
+  const unsure = first ? [] : doubts();
+  if (unsure.length) cards.push(`<div class="card check"><h2>Anything used up?</h2><p class="muted small">Tap what’s gone. Hearth keeps the rest.</p>${pictures(unsure)}<button class="quiet wide" type="button" data-check-done>${usedUpLabel("All still here")}</button></div>`);
   const fresh = first ? [] : justAdded();
   if (fresh.length) { const count = fresh.flatMap(order => order.order_lines).filter(added).length;
-    cards.push(`<div class="card"><button class="row" type="button" data-fix><span class="thumb">${ic("receipt")}</span><span class="grow"><b>${plural(count, "item")} added from your delivery</b><small>Something wrong? Change it here</small></span>${ic("chevron-right")}</button></div>`); }
+    cards.push(`<div class="card"><button class="row" type="button" data-fix><span class="thumb">${ic("receipt")}</span><span class="grow"><b>${plural(count, "new item")} added</b><small>Tap if something’s missing</small></span>${ic("chevron-right")}</button></div>`); }
   if (!first && pantry.length && canMessage() && Notification.permission === "default" && !localStorage.getItem("hearth_weekly_asked")) cards.push(`<div class="card"><div class="row"><span class="thumb">${ic("bell")}</span><span class="grow"><b>One message a week?</b><small>What to use up and what to buy, on Saturdays</small></span><button class="icon" type="button" data-weekly-no aria-label="No weekly message">${ic("x")}</button><button class="add" type="button" data-weekly>Yes</button></div></div>`);
   if (stale()) cards.push(`<div class="card"><button class="row" type="button" data-connect><span class="thumb">${ic("receipt")}</span><span class="grow"><b>Reconnect Gmail</b><small>Google’s permission ran out, so new deliveries aren’t coming in</small></span>${ic("chevron-right")}</button></div>`);
   return cards.join("");
@@ -169,38 +218,25 @@ function promptCards() {
 function think() { view = outlook(orders, pantry, shopping); }
 function renderToday() {
   think();
-  const now = localStorage.getItem("hearth_first_look") ? null : question();
-  const first = view.use.filter(row => row.item !== now && (row.exact || !kept(row.item))).slice(0, 10);
-  const meals = cookable().filter(found => !found.missing.length).slice(0, 3), almost = meals.length ? [] : cookable().slice(0, 2);
-  const buy = view.buy.filter(row => !snoozed("buy:" + row.key) && row.item?.id !== (now?.id ?? "")).slice(0, 6);
-  const why = row => row.sure ? amountLeft(row.item) : `Probably ${row.item ? "low" : "out"}${row.every ? ` (every ${plural(row.every, "day")})` : ""}`;
+  const unsure = new Set(localStorage.getItem("hearth_first_look") ? [] : doubts());
+  const first = view.use.filter(row => !unsure.has(row.item) && (row.exact || !kept(row.item))).slice(0, 4);
+  const meals = cookable().filter(found => !found.missing.length).slice(0, 2), almost = meals.length ? [] : cookable().slice(0, 2);
+  const buy = view.buy.filter(row => !unsure.has(row.item)).slice(0, 8);
   $("todayPrompt").innerHTML = promptCards();
-  $("todayBody").innerHTML = (first.length ? head("Use soon", '<button class="link" type="button" data-go="pantry">See pantry</button>') + `<div class="shelf">${first.map(({ item }) => {
+  $("todayBody").innerHTML = (first.length ? head("Use soon", '<button class="link" type="button" data-go="pantry">See pantry</button>') + `<div class="grid">${first.map(({ item }) => {
       const state = freshness(item);
-      return `<button class="tile" type="button" data-item="${item.id}">${thumb(item.product_name)}<b>${esc(shortName(item.product_name))}</b><span class="state ${state.tone}">${esc(state.exact && state.left > 0 ? state.short + " left" : state.short)}</span></button>`;
+      return `<button class="pick" type="button" data-item="${item.id}">${thumb(item.product_name)}<b>${esc(plainName(item.product_name))}</b><small class="${state.tone}">${esc(state.short)}</small></button>`;
     }).join("")}</div>` : "")
-    + (buy.length ? head("Time to buy", '<button class="link" type="button" data-go="shopping">Shopping list</button>') + card(buy.map(row => `<div class="row">${thumb(row.name)}<span class="grow"><b>${esc(row.name)}</b><small>${esc(why(row))}</small></span>${row.sure ? "" : `<button class="icon" type="button" data-have="${esc(row.key)}" data-days="${Math.max(3, Math.round((row.every || 6) / 2))}" aria-label="I still have ${esc(row.name)}">${ic("x")}</button>`}<button class="add" type="button" data-buy="${esc(row.name)}" aria-label="Add ${esc(row.name)} to the shopping list">Add</button></div>`)) : "")
-    + (pantry.length && !first.length && !buy.length && !now ? '<div class="empty"><b>Nothing to buy or use up today.</b></div>' : "")
+    + (buy.length ? head("Time to buy", buy.length > 1 ? '<button class="link" type="button" data-buy-these>Add all</button>' : "") + `<div class="grid buy">${buy.map(row => `<button class="pick" type="button" data-buy="${esc(row.name)}" aria-label="Add ${esc(row.name)} to the shopping list">${thumb(row.name)}<b>${esc(plainName(row.name))}</b>${ic("plus")}</button>`).join("")}</div>` : "")
+    + (pantry.length && !first.length && !buy.length && !unsure.size ? '<div class="empty"><b>Nothing to buy or use up today.</b></div>' : "")
     + (view.here.length || recipes.length ? head(almost.length ? "Almost there" : "Ideas for tonight", '<button class="link" type="button" data-go="recipes">All recipes</button>') + (meals.length || almost.length ? card([...meals, ...almost].map(mealRow)) : '<p class="card blank">Nothing matches what you have right now.</p>') : "");
   $("openSettings").innerHTML = (members.length ? members : [{ name: user?.email || "?" }]).slice(0, 3).map(member => `<span>${esc(member.name.trim().charAt(0).toUpperCase())}</span>`).join("");
   renderRecipes();
 }
-const markAsked = item => { localStorage.setItem("hearth_asked", `${today()} ${asked() + 1}`); snooze("ask:" + item.id, 2); };
-async function answer(id, have) {
-  const item = pantryItem(id);
-  if (!item) return;
-  must(await client.rpc("set_inventory_level", { p_batch_id: id, p_left: have ? Number(item.quantity) : 0, p_reason: have ? "Still have it" : "Finished", p_idempotency_key: `ask:${id}:${today()}:${have}` }));
-  await loadPantry();
-  markAsked(item);
-  const name = shortName(item.product_name);
-  if (!have && !listed(name)) toast(`Took ${spoken(item.product_name)} out`, { label: "Add to shopping list", run: () => act(null, () => addShopping(name)) });
-}
-// "I still have it" on something to buy: remembered for the whole home when there is a pantry item to mark.
-async function stillHave(button) {
-  const row = view.buy.find(entry => entry.key === button.dataset.have);
-  if (row?.item) { must(await client.rpc("set_inventory_level", { p_batch_id: row.item.id, p_left: Number(row.item.quantity), p_reason: "Still have it", p_idempotency_key: `ask:${row.item.id}:${today()}:true` })); snooze("ask:" + row.item.id, 2); }
-  snooze("buy:" + button.dataset.have, Number(button.dataset.days));
-  await loadPantry();
+async function buyThese() {
+  const names = [...document.querySelectorAll("#todayBody [data-buy]")].map(button => button.dataset.buy);
+  for (const name of names) await addShopping(name, true);
+  toast(`${plural(names.length, "item")} added to your list`);
 }
 async function takeFirstLook(add) {
   if (add) for (const row of view.buy.slice(0, 3)) await addShopping(row.name, true);
@@ -262,20 +298,18 @@ function askMeal() {
     // Pantry items named in the text ("potato and egg curry") are offered first.
     const words = name.toLowerCase().split(/,|\band\b|\bwith\b|\s+/).map(word => identify(word).key).filter(Boolean);
     meal = { name, attempt: crypto.randomUUID(), uses: view.here.filter(item => words.includes(identify(item.product_name).key)) };
-    askLevels();
+    askUsed();
   };
   show(); openSheet("mealDialog"); $("dish").focus();
 }
 const levelButtons = (item, chosen) => `<div class="levels" role="group" aria-label="How much ${esc(shortName(item.product_name))} is left">${LEVELS.map(([label, share]) => `<button type="button" data-level="${share}" data-of="${item.id}" aria-pressed="${share === chosen}">${label}</button>`).join("")}</div>`;
-function askLevels() {
-  meal.levels = new Map();
+function askUsed() {
+  picked.clear();
   const food = view.here.filter(item => ["produce", "fridge", "basics", "other"].includes(section(item.product_name)));
-  const row = item => `<li><div class="top">${thumb(item.product_name)}<span class="grow"><b>${esc(shortName(item.product_name))}</b>${amountLeft(item) ? `<small>${esc(amountLeft(item))}</small>` : ""}</span></div>${levelButtons(item, nearestLevel(item))}</li>`;
   const others = food.filter(item => !meal.uses.some(used => used.id === item.id));
-  $("mealBody").innerHTML = `${sheetTitle("How much is left?")}<p class="muted">After ${esc(meal.name)}. Change only what you used.</p>
-    <ul class="used">${meal.uses.map(row).join("")}</ul>
-    ${others.length ? `<details class="group" ${meal.uses.length ? "" : "open"}><summary><span>${meal.uses.length ? "Used something else too?" : "What did you use?"}</span></summary><ul class="used">${others.map(row).join("")}</ul></details>` : ""}
-    <div class="stackless"><button class="primary wide" type="button" data-done>Save</button></div>`;
+  $("mealBody").innerHTML = `${sheetTitle("Used anything up?")}<p class="muted">Tap what’s gone after making ${esc(meal.name)}.</p>${meal.uses.length ? pictures(meal.uses) : ""}
+    ${others.length ? `<details class="group" ${meal.uses.length ? "" : "open"}><summary><span>${meal.uses.length ? "Something else" : "From your pantry"}</span></summary>${pictures(others)}</details>` : ""}
+    <div class="stackless"><button class="primary wide" type="button" data-done>${usedUpLabel("Nothing used up")}</button></div>`;
   openSheet("mealDialog");
 }
 function pressLevel(button) {
@@ -284,10 +318,10 @@ function pressLevel(button) {
 }
 const quantityAt = (item, level) => Math.round(Number(item.quantity_received) * level * 1000) / 1000;
 async function finishMeal() {
-  const levels = [...meal.levels].filter(([id]) => pantryItem(id)).map(([id, level]) => ({ batch_id: id, left: quantityAt(pantryItem(id), level) }));
+  const levels = pickedItems().map(item => ({ batch_id: item.id, left: 0 }));
   // The id belongs to this meal, so tapping again after a dropped connection never counts twice.
   must(await client.rpc("log_meal", { p_id: meal.attempt, p_household: home, p_name: meal.name, p_recipe: meal.own ? meal.id : null, p_levels: levels }));
-  $("mealDialog").close();
+  picked.clear(); $("mealDialog").close();
   toast(levels.length ? "Saved. Pantry updated" : "Saved. Enjoy your meal");
   await Promise.all([loadPantry(), loadRecipes()]);
 }
@@ -327,26 +361,23 @@ async function deleteRecipe() {
 function renderPantry() {
   think();
   const query = $("search").value.trim().toLowerCase();
-  const present = SECTIONS.filter(([key]) => view.here.some(item => section(item.product_name) === key));
-  if (!present.some(([key]) => key === filter)) filter = "all";
   $("pantryTools").hidden = !pantry.length;
   $("search").placeholder = `Search ${plural(view.here.length, "item")}`;
-  $("filters").innerHTML = [["all", "All"], ...present].map(([key, title]) => `<button type="button" data-filter="${key}" aria-pressed="${key === filter}">${title}</button>`).join("");
-  const row = item => {
-    const guess = view.guesses.get(item), when = `${item.source === "manual" ? "Added" : "Bought"} ${shortDate(item.added_at)}`;
-    const state = guess.state === "gone" ? null : guess.sure && guess.state === "low" ? { short: "Low", tone: "now" } : guess.state === "low" && !(freshness(item)?.left <= 1) ? { short: "Probably low", tone: "soon" } : freshness(item);
-    // An amount is shown only while it is still likely to be right.
-    const note = [guess.used <= 0.4 ? amountLeft(item) : "", item.storage_location].filter(Boolean).join(", ") || when;
-    return `<button class="row" type="button" data-item="${item.id}">${thumb(item.product_name)}<span class="grow"><b>${esc(shortName(item.product_name))}</b><small>${esc(note)}</small></span>${state && (state.left ?? 0) <= 7 ? `<span class="state ${state.tone}">${esc(state.short)}</span>` : ""}${ic("chevron-right")}</button>`;
+  const note = item => {
+    const guess = view.guesses.get(item), fresh = freshness(item);
+    if (guess.state === "low" && !(fresh?.left <= 1)) return { short: guess.sure ? "Low" : "Maybe low", tone: "soon" };
+    return fresh && fresh.left <= 3 ? { short: fresh.exact ? fresh.short : "Use soon", tone: fresh.left <= 1 ? "now" : "soon" } : null;
   };
   const hit = item => !query || `${item.product_name} ${shortName(item.product_name)}`.toLowerCase().includes(query);
   const rank = item => freshness(item)?.left ?? 999;
-  $("pantryList").innerHTML = SECTIONS.filter(([key]) => filter === "all" || filter === key).map(([key, title]) => {
-    const rows = view.here.filter(item => section(item.product_name) === key && hit(item)).sort((a, b) => rank(a) - rank(b));
-    return rows.length ? head(title, `<span class="muted small">${plural(rows.length, "item")}</span>`) + card(rows.map(row)) : "";
-  }).join("") || (query ? '<p class="blank">Nothing matches that search.</p>' : "");
-  const gone = view.gone.filter(hit);
-  if (gone.length && filter === "all") $("pantryList").innerHTML += `<details class="group" id="goneList" ${goneOpen || query ? "open" : ""}><summary><span>Probably finished (${gone.length})</span></summary><p class="muted small under">Hearth’s guess from when you bought them. Tap one if you still have it.</p>${card(gone.sort((a, b) => b.added_at.localeCompare(a.added_at)).map(row))}</details>`;
+  const parts = SECTIONS.map(([key, title]) => ({ key, title, items: view.here.filter(item => section(item.product_name) === key && hit(item)).sort((a, b) => rank(a) - rank(b)) })).filter(part => part.items.length);
+  // What spoils comes first. The rest changes slowly, so it stays folded until asked for.
+  $("pantryList").innerHTML = parts.map(({ key, title, items }) => ["produce", "fridge"].includes(key) || query ? head(title) + pictures(items, note)
+    : `<details class="group" data-part="${key}" ${openParts.has(key) ? "open" : ""}><summary><span>${title} (${gather(items).length})</span></summary>${pictures(items, note)}</details>`).join("");
+  const gone = gather(view.gone.filter(hit).sort((a, b) => b.added_at.localeCompare(a.added_at)));
+  if (gone.length) $("pantryList").innerHTML += `<details class="group" data-part="gone" ${openParts.has("gone") || query ? "open" : ""}><summary><span>Probably finished (${gone.length})</span></summary><p class="muted small under">Hearth’s guess. Tap one you still have.${gone.length > 24 ? " Search to find older ones." : ""}</p><div class="grid">${gone.slice(0, 24).map(({ name, items }) => `<button class="pick" type="button" data-return="${items[0].id}">${thumb(items[0].product_name)}<b>${esc(plainName(name))}</b></button>`).join("")}</div></details>`;
+  if (!parts.length && !gone.length && query) $("pantryList").innerHTML = '<p class="blank">Nothing matches that search.</p>';
+  renderBar();
 
   const local = localLeftovers();
   let prompt = "";
@@ -354,8 +385,22 @@ function renderPantry() {
     ? '<div class="empty"><span>Your pantry is empty. Your next Instamart delivery appears here by itself.</span></div>'
     : '<div class="empty"><span>Your pantry is empty. Connect Gmail and your Instamart deliveries appear here by themselves.</span><button class="primary" type="button" data-connect>Connect Gmail</button></div>';
   if (local.count) prompt += `<div class="prompt"><span>${plural(local.count, "item")} from an earlier version ${local.count === 1 ? "is" : "are"} saved only on this device.</span><button class="quiet" type="button" data-move-local>Move to your home</button></div>`;
+  if (view.here.length && !local.count) prompt = '<p class="muted" style="margin-bottom:10px">Tap anything that’s used up.</p>';
   $("pantryPrompt").innerHTML = prompt;
   renderToday();
+}
+// Appears once something is chosen, right above the main buttons.
+function renderBar() {
+  const groups = gather(pickedItems()), one = groups.length === 1;
+  $("pickBar").hidden = !groups.length || $("pantry").hidden;
+  $("pickCount").textContent = one ? groups[0].name : plural(groups.length, "item");
+  $("pickMore").hidden = !one;
+}
+async function bringBack(id) {
+  const item = pantryItem(id);
+  await setLeft([item], row => Number(row.quantity), "Still have it");
+  await loadPantry();
+  toast(`${shortName(item.product_name)} is back in your pantry`);
 }
 function openDetail(id) {
   const item = pantryItem(id);
@@ -368,12 +413,12 @@ function openDetail(id) {
   const fact = (label, value) => value ? `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>` : "";
   $("detailBody").innerHTML = `<div class="title"><span></span><button type="button" class="icon" data-close aria-label="Close">${ic("x")}</button></div>
     <div class="hero" style="margin-top:-40px;padding-right:40px">${thumb(item.product_name)}<div class="grow"><h2>${esc(name)}</h2>${name !== item.product_name ? `<small>${esc(item.product_name)}</small>` : ""}${state ? `<span class="state ${state.tone}" style="white-space:normal">${esc(state.long)}</span>` : ""}</div></div>
-    ${guess.sure || guess.state === "have" ? "" : `<p class="muted" style="margin-bottom:14px">Probably ${guess.state === "gone" ? "finished" : "running low"}, going by ${guess.habit ? "how often you buy it" : "when you bought it"}. Choose an amount to correct it.</p>`}<h3 style="margin-top:0">How much is left?</h3>${levelButtons(item, guess.sure || guess.used <= 0.4 ? nearestLevel(item) : null)}
-    <dl class="facts"><div><dt>${guess.used <= 0.4 ? "Amount" : "You had"}</dt><dd id="detailAmount">${esc(amountLeft(item) || "All of it")}</dd></div>
+    ${guess.sure || guess.state === "have" ? "" : `<p class="muted" style="margin-bottom:14px">Probably ${guess.state === "gone" ? "finished" : "running low"}, going by ${guess.habit ? "how often you buy it" : "when you bought it"}. </p>`}<h3 style="margin-top:0">How much is left?</h3>${levelButtons(item, guess.sure || guess.used <= 0.4 ? nearestLevel(item) : null)}
+    <details class="group"><summary><span>More about this</span></summary><dl class="facts"><div><dt>${guess.used <= 0.4 ? "Amount" : "You had"}</dt><dd id="detailAmount">${esc(amountLeft(item) || "All of it")}</dd></div>
       ${fact(item.source === "manual" ? "Added" : "Bought", shortDate(item.added_at) + (item.source === "manual" ? "" : ", Instamart"))}${fact("Ordered by", buyer && firstName(buyer))}${fact("You usually buy", habit && `Every ${plural(habit.every, "day")}`)}
       <label>Kept in<input id="detailLocation" maxlength="60" placeholder="Not set" value="${esc(item.storage_location || "")}"></label>
-      <label>Expiry date<input id="detailExpiry" type="date" value="${esc(item.expires_on || "")}"></label></dl>
-    <div class="stackless"><button class="primary wide" type="button" data-save>Save</button>${state && !state.exact && state.left <= 1 ? '<button class="quiet wide" type="button" data-keep>It’s still good</button>' : ""}<button class="link" type="button" data-buy>${listed(name) ? "On your shopping list" : "Add to shopping list"}</button></div>`;
+      <label>Expiry date<input id="detailExpiry" type="date" value="${esc(item.expires_on || "")}"></label></dl><button class="quiet wide" type="button" data-save>Save</button></details>
+    <div class="stackless">${state && !state.exact && state.left <= 1 ? '<button class="quiet wide" type="button" data-keep>It’s still good</button>' : ""}<button class="link" type="button" data-buy>${listed(name) ? "On your shopping list" : "Add to shopping list"}</button></div>`;
   openSheet("detailDialog");
 }
 async function saveDetail() {
@@ -429,7 +474,7 @@ function orderCard(order) {
   const state = order.status === "cancelled" ? "Cancelled" : delivered && left ? (left === lines.length ? "Not in pantry" : `${left} not in pantry`) : "";
   const rows = lines.map(line => {
     const qty = Number(line.delivered_quantity), max = Number(line.ordered_quantity), step = (by, label, icon) => `<button type="button" data-step="${by}" data-for="${line.id}" aria-label="${label} ${esc(shortName(line.product_name))}" ${qty + by < 0 || qty + by > max ? "disabled" : ""}>${icon}</button>`;
-    return `<li><span class="grow">${esc(line.product_name)}${delivered && !qty ? "<small>Not in your pantry</small>" : ""}</span>${delivered ? `<span class="stepper">${step(-1, "Fewer", "−")}<output>${qty}</output>${step(1, "More", "+")}</span>` : `<span class="amount">${max}</span>`}</li>`;
+    return `<li><span class="grow">${esc(line.product_name)}${delivered && !qty ? "<small>Not in your pantry</small>" : ""}</span>${delivered ? `<span class="stepper">${max === 1 ? `<button class="wide" type="button" data-step="${qty ? -1 : 1}" data-for="${line.id}" aria-label="${esc(shortName(line.product_name))}: ${qty ? "missing" : "it arrived"}">${qty ? "Missing" : "It arrived"}</button>` : `${step(-1, "Fewer", "−")}<output>${qty}</output>${step(1, "More", "+")}`}</span>` : `<span class="amount">${max}</span>`}</li>`;
   }).join("");
   const buyer = members.length > 1 && members.find(member => member.user_id === order.connected_accounts?.user_id);
   const details = [buyer ? firstName(buyer) : "", shortDate(order.delivered_at), plural(lines.length, "item"), rupees(order.total_amount), state].filter(Boolean).join(" · ");
@@ -437,7 +482,7 @@ function orderCard(order) {
 }
 function renderOrders() {
   const groceries = orders.filter(order => order.order_type === "grocery"), meals = orders.filter(order => order.order_type === "restaurant");
-  $("ordersList").innerHTML = (groceries.length ? `<p class="muted">Deliveries go into your pantry by themselves. If something didn’t arrive, change its number.</p>${groceries.map(orderCard).join("")}`
+  $("ordersList").innerHTML = (groceries.length ? `<p class="muted">Deliveries go into your pantry by themselves. Open one only if something was missing.</p>${groceries.slice(0, 4).map(orderCard).join("")}${groceries.length > 4 ? `<details class="group" data-order="older" ${openOrders.has("older") ? "open" : ""}><summary><span>Older deliveries (${groceries.length - 4})</span></summary>${groceries.slice(4).map(orderCard).join("")}</details>` : ""}`
     : !connected() ? '<div class="empty"><span>Connect Gmail and Hearth will list your Swiggy orders here, item by item.</span><button class="primary" type="button" data-connect>Connect Gmail</button></div>'
     : scanning ? "" : '<div class="empty">No Instamart deliveries found in the last 90 days.</div>')
     + (meals.length ? `<details class="group" data-order="meals" ${openOrders.has("meals") ? "open" : ""}><summary><span>Restaurant meals (${meals.length})</span></summary><p class="muted small">Meals are kept as history and never go into the pantry.</p>${meals.map(orderCard).join("")}</details>` : "");
@@ -598,8 +643,11 @@ async function deleteData() {
 }
 function showTab(name) {
   sessionStorage.setItem("hearth_tab", name);
+  const chosen = picked.size > 0;
+  picked.clear();
   for (const tab of document.querySelectorAll(".tab")) tab.hidden = tab.id !== name;
   for (const button of $("tabs").children) button.dataset.tab === (["orders", "settings", "recipes"].includes(name) ? "today" : name) ? button.setAttribute("aria-current", "page") : button.removeAttribute("aria-current");
+  if (chosen) renderPantry();
   scrollTo(0, 0);
 }
 function showSignedOut() {
@@ -710,8 +758,8 @@ function wire() {
     scan: () => scan(false),
     "weekly-no": () => { localStorage.setItem("hearth_weekly_asked", "1"); renderToday(); },
     weekly: weeklyOn,
-    yes: button => answer(button.dataset.yes, true),
-    no: button => answer(button.dataset.no, false),
+    choose: button => { choose(button); $("todayPrompt").querySelector("[data-check-done]").textContent = usedUpLabel("All still here"); },
+    "check-done": finishCheck,
     fix: () => { for (const order of justAdded()) { openOrders.add(order.id); snooze("seen:" + order.id, 3); } renderOrders(); showTab("orders"); },
     "buy-all": () => takeFirstLook(true),
     "seen-look": () => takeFirstLook(false),
@@ -720,7 +768,7 @@ function wire() {
     go: prompts.go,
     item: button => openDetail(button.dataset.item),
     meal: button => openMeal(button.dataset.meal),
-    have: stillHave,
+    "buy-these": buyThese,
     buy: button => addShopping(button.dataset.buy),
   });
   onClick("logMeal", askMeal);
@@ -738,13 +786,13 @@ function wire() {
   $("recipeSearch").addEventListener("input", renderRecipes);
   $("recipeForm").addEventListener("submit", event => { event.preventDefault(); act(event.submitter, saveRecipe); });
   delegate("mealBody", "click", {
-    missing: addMissing, cooked: askLevels, done: finishMeal,
-    pick: button => { const id = button.dataset.pick; openMeal(id); askLevels(); },
-    level: button => { meal.levels.set(button.dataset.of, pressLevel(button)); },
+    missing: addMissing, cooked: askUsed, done: finishMeal,
+    pick: button => { const id = button.dataset.pick; openMeal(id); askUsed(); },
+    choose: button => { choose(button); $("mealBody").querySelector("[data-done]").textContent = usedUpLabel("Nothing used up"); },
     "edit-recipe": () => { $("mealDialog").close(); openRecipeForm(recipes.find(recipe => recipe.id === meal.id)); },
   });
   delegate("detailBody", "click", {
-    level: button => { detail.level = pressLevel(button); $("detailAmount").textContent = amountLeft(detail.item, quantityAt(detail.item, detail.level)) || "All of it"; },
+    level: button => { detail.level = pressLevel(button); return saveDetail(); }, // One tap: no separate save.
     save: saveDetail,
     keep: () => { snooze("use:" + detail.item.id, 3); $("detailDialog").close(); },
     buy: async () => { const name = shortName(detail.item.product_name); if (!listed(name)) await addShopping(name, true); $("detailDialog").close(); toast("On your shopping list"); },
@@ -754,14 +802,17 @@ function wire() {
   $("itemForm").addEventListener("submit", event => { event.preventDefault(); act(event.submitter, saveItem); });
   $("shoppingForm").addEventListener("submit", event => { event.preventDefault(); act(event.submitter, async () => { await addShopping($("shoppingName").value, true); $("shoppingName").value = ""; }); });
   delegate("tabs", "click", { tab: button => showTab(button.dataset.tab) });
-  delegate("filters", "click", { filter: button => { filter = button.dataset.filter; renderPantry(); } });
   delegate("pantryPrompt", "click", { ...prompts, "move-local": moveLocal });
-  delegate("pantryList", "click", { item: button => openDetail(button.dataset.item) });
+  delegate("pantryList", "click", { choose: button => { choose(button); renderBar(); }, return: button => bringBack(button.dataset.return) });
+  $("mealDialog").addEventListener("close", () => { picked.clear(); renderBar(); });
+  onClick("pickDone", () => useUp(pickedItems()));
+  onClick("pickBuy", () => useUp(pickedItems(), true));
+  onClick("pickMore", () => { const [item] = pickedItems(); picked.clear(); renderPantry(); openDetail(item.id); });
   delegate("ordersList", "click", {
     connect: () => startGoogle(true),
     step: fixLine,
   });
-  $("pantryList").addEventListener("toggle", event => { if (event.target.id === "goneList") goneOpen = event.target.open; }, true);
+  $("pantryList").addEventListener("toggle", event => { const { part } = event.target.dataset; if (part) event.target.open ? openParts.add(part) : openParts.delete(part); }, true);
   $("ordersList").addEventListener("toggle", event => { const key = event.target.dataset?.order; if (key && event.target.isConnected) openOrders[event.target.open ? "add" : "delete"](key); }, true);
   delegate("shoppingList", "change", { tick: async box => { must(await client.from("shopping_items").update({ is_done: box.checked }).eq("id", box.dataset.tick)); await loadShopping(); } });
   delegate("shoppingList", "click", { remove: async button => { must(await client.from("shopping_items").delete().eq("id", button.dataset.remove)); await loadShopping(); } });
