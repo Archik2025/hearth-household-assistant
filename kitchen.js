@@ -197,7 +197,9 @@
     const rate = row.buys.reduce((sum, buy) => sum + weight(ago(buy.at)), 0) / (HALF / Math.LN2 * (1 - weight(span)));
     const last = row.buys.at(-1), usual = row.buys.reduce((sum, buy) => sum + buy.amount, 0) / row.buys.length;
     const every = 1 / rate, lasts = every * Math.min(2, Math.max(0.6, last.amount / usual)), since = ago(last.at), used = since / lasts;
-    return { ...row, times: row.buys.length, every: Math.max(1, Math.round(every)), lasts, since, used, chance: (1 - Math.exp(-rate * AHEAD)) * (used + AHEAD / 2 / lasts < 0.8 ? 0.5 : 1) };
+    // What the page says is the plain average gap over the latest purchases, so anyone can check it. The estimate above is only for deciding.
+    const recent = row.buys.slice(-7), gap = (last.at - recent[0].at) / DAY / Math.max(1, recent.length - 1);
+    return { ...row, times: row.buys.length, every: Math.max(1, Math.round(gap)), lasts, since, used, chance: (1 - Math.exp(-rate * AHEAD)) * (used + AHEAD / 2 / lasts < 0.8 ? 0.5 : 1) };
   }
   function toBuy(rows, first, now) {
     const due = rows.filter(row => row.buys.length >= 3).map(row => rhythm(row, first, now)).filter(row => row.used >= 0.65).sort((a, b) => b.chance - a.chance);

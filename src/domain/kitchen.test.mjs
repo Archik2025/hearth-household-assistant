@@ -49,7 +49,7 @@ test("plan: something due is listed with how often it is bought, and drops off o
   const due = plan(every(10, "Onion (Eerulli)", 9, 11), now);
   assert.deepEqual(names(due.buy), ["Onions"]);
   assert.equal(due.buy[0].since, 11);
-  assert.ok(due.buy[0].every >= 8 && due.buy[0].every <= 12, String(due.buy[0].every));
+  assert.equal(due.buy[0].every, 10, "says the real average gap");
   const bought = plan([order("2026-12-27T08:00", ["Onion"]), ...every(10, "Onion (Eerulli)", 9, 11)], now);
   assert.deepEqual([bought.buy, bought.maybe], [[], []]);
 });
