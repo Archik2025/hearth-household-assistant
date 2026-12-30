@@ -1,4 +1,4 @@
-// One notification a week: what to use up and what is running low. Sent only to browsers that asked for it.
+// One notification a week: what to buy and what to eat first. Sent only to browsers that asked for it.
 // - Signed-in member: { action: "key" } gives the public key a browser needs to subscribe;
 //   { action: "hello" } sends the first message straight away, to that member's own browsers only.
 // - Saturday job (x-hearth-job): { household_id } writes to everyone in one home.
@@ -38,14 +38,10 @@ async function senderKeys(admin: any, encryptionKey: string) {
 
 // deno-lint-ignore no-explicit-any
 async function messageFor(admin: any, household: string): Promise<string> {
-  const [orders, pantry, shopping] = await Promise.all([
-    admin.from("imported_orders").select("order_type,status,delivered_at,order_lines(product_name)").eq("household_id", household)
-      .eq("order_type", "grocery").eq("status", "delivered").not("provider_order_id", "is", null).gt("delivered_at", new Date(Date.now() - 120 * 864e5).toISOString()).limit(300),
-    admin.from("pantry_items").select("id,product_name,unit,expires_on,added_at,quantity,quantity_received,checked_at").eq("household_id", household),
-    admin.from("shopping_items").select("name,is_done").eq("household_id", household),
-  ]);
-  if (orders.error || pantry.error || shopping.error) throw new Error("home_lookup_failed");
-  return weekly(orders.data, pantry.data, shopping.data);
+  const { data, error } = await admin.from("imported_orders").select("order_type,status,delivered_at,order_lines(product_name,ordered_quantity,delivered_quantity)").eq("household_id", household)
+    .eq("order_type", "grocery").eq("status", "delivered").not("provider_order_id", "is", null).order("delivered_at", { ascending: false }).limit(500);
+  if (error) throw new Error("home_lookup_failed");
+  return weekly(data);
 }
 
 // deno-lint-ignore no-explicit-any
@@ -62,7 +58,7 @@ async function deliver(admin: any, encryptionKey: string, users: string[], text:
     .eq("provider", "gmail").eq("status", "connected").is("refresh_token_ciphertext", null);
   const cut = new Set((ended || []).map((row: { user_id: string }) => row.user_id));
   await Promise.all(due.map(async (row: { endpoint: string; p256dh: string; auth: string; user_id: string }) => {
-    const message = [text, cut.has(row.user_id) ? "Open Hearth to reconnect Gmail, so new deliveries come in." : ""].filter(Boolean).join(" ") || (hello ? "You’re set. Hearth writes on Saturday mornings, when there’s something to use up or buy." : "");
+    const message = [text, cut.has(row.user_id) ? "Open Hearth to reconnect Gmail, so new deliveries come in." : ""].filter(Boolean).join(" ") || (hello ? "You’re set. Hearth writes on Saturday mornings, when there’s something to buy or eat first." : "");
     if (!message) return;
     const result = await sendPush(row, JSON.stringify({ title: hello ? "Your weekly message" : "This week at home", body: message }), keys, APP);
     counts[result as "sent" | "gone" | "failed"]++;

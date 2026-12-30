@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#f5f6f7"><meta name="description" content="Hearth household pantry and shopping assistant">
+<meta name="theme-color" content="#f5f6f7"><meta name="description" content="Hearth reads your grocery order emails and tells you what to buy next and what to eat first">
 <link rel="manifest" href="./manifest.webmanifest"><link rel="icon" href="./icons/icon.svg"><link rel="apple-touch-icon" href="./icons/icon-180.png"><link rel="preload" href="./fonts/inter.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="./styles.css">
 <title>Hearth — Household Assistant</title>
 </head>
@@ -16,105 +16,52 @@
   <section id="welcome" class="welcome" hidden>
     <span class="brand"><img src="./icons/icon.svg" alt="" width="36" height="36"> Hearth</span>
     <p id="invited" class="notice" hidden>You’ve been invited to share a home on Hearth. Sign in to see who it’s from.</p>
-    <h1>Know what to buy and what to use up</h1>
-    <p>Hearth reads your Swiggy Instamart delivery emails and works out the rest. You don’t have to keep track of anything.</p>
-    <div class="sample" role="img" aria-label="Example: you buy onions about every 10 days, and you’re probably out. Use the tomatoes soon."><small>For example</small>
-      <div><img src="./img/onion.webp" alt="" width="44" height="44"><span>You buy onions about every 10 days, and you’re probably out.</span></div>
-      <div><img src="./img/tomato.webp" alt="" width="44" height="44"><span>Use the tomatoes soon.</span></div></div>
+    <h1>Know what to buy and what to eat first</h1>
+    <p>Hearth reads your Swiggy Instamart order emails and works it out. You never update anything.</p>
+    <div class="sample" role="img" aria-label="Example: buy onions, you buy them about every 12 days. Eat the tomatoes today."><small>For example</small>
+      <div><img src="./img/onion.webp" alt="" width="44" height="44"><span>Buy onions. You buy them about every 12 days.</span></div>
+      <div><img src="./img/tomato.webp" alt="" width="44" height="44"><span>Eat the tomatoes today.</span></div></div>
     <button class="primary wide" id="signInGmail" type="button">Continue with Google</button>
-    <button class="quiet wide" id="signInOnly" type="button">Sign in without connecting Gmail</button>
+    <button class="quiet wide" id="signInOnly" type="button" hidden>Join without connecting Gmail</button>
     <p class="muted small">Google will ask to let Hearth read your email. Hearth only looks for Swiggy order emails, and it can’t send, change or delete anything. <a href="./privacy.html">Privacy</a></p>
   </section>
 
   <section id="today" class="tab" hidden>
-    <div class="title"><h1>Home</h1><div class="tools">
-      <button id="openOrders" class="icon" type="button" aria-label="Orders"><svg class="ic"><use href="./icons/ui.svg#receipt"/></svg></button>
-      <button id="openSettings" class="avatars" type="button" aria-label="Settings and people"></button></div></div>
-    <div id="todayPrompt"></div>
-    <div id="todayBody"></div>
-  </section>
-
-  <section id="pantry" class="tab" hidden>
-    <div class="title"><h1>Pantry</h1><button class="icon" id="addItem" type="button" aria-label="Add an item"><svg class="ic"><use href="./icons/ui.svg#plus"/></svg></button></div>
-    <div id="pantryPrompt"></div>
-    <div id="pantryTools" hidden>
-      <label class="field"><svg class="ic"><use href="./icons/ui.svg#search"/></svg><input id="search" type="search" aria-label="Search your pantry"></label>
-    </div>
-    <div id="pantryList"></div>
-  </section>
-
-  <section id="recipes" class="tab" hidden>
-    <button class="back" type="button" data-back><svg class="ic"><use href="./icons/ui.svg#chevron-left"/></svg>Home</button>
-    <div class="title"><h1>Recipes</h1><button class="icon" id="addRecipe" type="button" aria-label="Add a recipe"><svg class="ic"><use href="./icons/ui.svg#plus"/></svg></button></div>
-    <label class="field"><svg class="ic"><use href="./icons/ui.svg#search"/></svg><input id="recipeSearch" type="search" placeholder="Search recipes or ingredients" aria-label="Search recipes or ingredients"></label>
-    <button id="logMeal" class="quiet wide" type="button" style="margin-top:10px">I cooked something</button>
-    <div id="recipeList"></div>
-  </section>
-
-  <section id="shopping" class="tab" hidden>
-    <div class="title"><h1>Shopping</h1><button class="link" id="clearDone" type="button" hidden>Clear ticked</button></div>
-    <form id="shoppingForm" class="inline"><input id="shoppingName" required maxlength="80" placeholder="Add something to buy" aria-label="Add something to buy"><button class="primary">Add</button></form>
-    <ul id="shoppingList" class="card"></ul>
-  </section>
-
-  <section id="orders" class="tab" hidden>
-    <button class="back" type="button" data-back><svg class="ic"><use href="./icons/ui.svg#chevron-left"/></svg>Home</button>
-    <div class="title"><h1>Orders</h1><button class="quiet" id="checkOrders" type="button">Check for new</button></div>
-    <p id="scanStatus" class="muted small" role="status"></p>
-    <div id="ordersList"></div>
+    <div class="title top"><p id="day" class="muted"></p><button id="openSettings" class="avatars" type="button" aria-label="Settings and people"></button></div>
+    <div id="page"></div>
+    <p id="status" class="muted small foot" role="status"></p>
   </section>
 
   <section id="settings" class="tab" hidden>
-    <button class="back" type="button" data-back><svg class="ic"><use href="./icons/ui.svg#chevron-left"/></svg>Home</button>
+    <button class="back" id="back" type="button"><svg class="ic"><use href="./icons/ui.svg#chevron-left"/></svg>Back</button>
     <div class="title"><h1>Settings</h1></div>
     <h2>Your home</h2>
-    <p class="muted small">Everyone here shares one pantry, shopping list, recipes and order history.</p>
+    <p class="muted small">Everyone here sees the same page. Hearth reads all your orders together.</p>
     <ul id="members" class="card"></ul>
     <button class="quiet wide" id="invite" type="button" hidden>Invite someone</button>
     <h2>Connections</h2>
     <div class="card">
-      <div class="setting"><div><b>Gmail orders</b><small id="gmailState"></small></div><div class="pair"><button class="quiet" id="gmailDisconnect" type="button" hidden>Disconnect</button><button class="quiet" id="gmailButton" type="button">Connect</button></div></div>
+      <div class="setting"><div><b>Gmail</b><small id="gmailState"></small></div><div class="pair"><button class="quiet" id="gmailDisconnect" type="button" hidden>Disconnect</button><button class="quiet" id="gmailButton" type="button">Connect</button></div></div>
       <div class="setting"><div><b>Weekly message</b><small id="weeklyNote"></small></div><button class="quiet" id="weekly" type="button" hidden>Turn on</button></div>
       <div class="setting"><div><b>Swiggy direct connection</b><small id="swiggyState">Not available yet: it needs Swiggy’s approval. Your orders arrive through Gmail.</small></div></div>
+    </div>
+    <h2>How Hearth works it out</h2>
+    <div class="card reasons">
+      <p><b>Buy</b> is food you’ve ordered at least three times and are probably running out of, going by how often you order it.</p>
+      <p><b>Eat these first</b> goes by when it was delivered and how long that food usually keeps. Hearth doesn’t know real expiry dates, or what you’ve already eaten.</p>
+      <p id="score" hidden></p>
     </div>
     <h2>Account</h2>
     <div class="card">
       <div class="setting"><div><b>Signed in</b><small id="accountEmail"></small></div><button class="quiet" id="signOut" type="button">Sign out</button></div>
       <div class="setting" id="installRow" hidden><div><b>Install Hearth</b><small>Add it to your home screen</small></div><button class="quiet" id="install" type="button">Install</button></div>
       <div class="setting"><div><b>Privacy</b><small>What Hearth reads and keeps</small></div><a href="./privacy.html">Read</a></div>
-      <div class="setting"><div><b>Delete my data</b><small>Erases your orders, pantry and account</small></div><button class="quiet danger" id="deleteData" type="button">Delete</button></div>
+      <div class="setting"><div><b>Delete my data</b><small>Erases your orders and account</small></div><button class="quiet danger" id="deleteData" type="button">Delete</button></div>
     </div>
     <p class="muted small">Produce photos: <a href="https://github.com/fruits-360">Fruits-360</a> by Mihai Oltean, edited, <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>. Icons: Lucide.</p>
   </section>
 </main>
 
-<div id="pickBar" role="region" aria-label="Chosen items" hidden><div class="row"><b id="pickCount" aria-live="polite"></b><button class="link" id="pickMore" type="button">Details</button></div><div class="two"><button class="quiet" id="pickDone" type="button">Used up</button><button class="primary" id="pickBuy" type="button">Used up, buy more</button></div></div>
-<nav id="tabs" aria-label="Main" hidden>
-  <button type="button" data-tab="today"><svg class="ic"><use href="./icons/ui.svg#house"/></svg>Home</button>
-  <button type="button" data-tab="pantry"><svg class="ic"><use href="./icons/ui.svg#refrigerator"/></svg>Pantry</button>
-  <button type="button" data-tab="shopping"><svg class="ic"><use href="./icons/ui.svg#shopping-cart"/></svg>Shopping</button>
-</nav>
-
-<dialog id="itemDialog" aria-labelledby="itemTitle"><form id="itemForm" method="dialog">
-  <div class="title"><h2 id="itemTitle">Add an item</h2><button type="button" class="icon" data-close aria-label="Close"><svg class="ic"><use href="./icons/ui.svg#x"/></svg></button></div>
-  <label>Name<input id="itemName" required maxlength="80" placeholder="Tomatoes"></label>
-  <div class="two"><label>Quantity<input id="itemQty" required type="number" min="0.001" step="any" value="1"></label><label>Unit<input id="itemUnit" required maxlength="20" value="item"></label></div>
-  <label>Where it’s kept (optional)<input id="itemLocation" maxlength="60" placeholder="Fridge, top shelf"></label>
-  <label>Expiry date, if you know it<input id="itemExpiry" type="date"></label>
-  <button class="primary wide">Add to pantry</button>
-</form></dialog>
-<dialog id="detailDialog" aria-label="Pantry item"><div id="detailBody"></div></dialog>
-<dialog id="mealDialog" aria-label="Recipe"><div id="mealBody"></div></dialog>
-<dialog id="recipeDialog" aria-labelledby="recipeTitle"><form id="recipeForm" method="dialog">
-  <div class="title"><h2 id="recipeTitle">Add a recipe</h2><button type="button" class="icon" data-close aria-label="Close"><svg class="ic"><use href="./icons/ui.svg#x"/></svg></button></div>
-  <label>Name<input id="recipeName" required maxlength="120" placeholder="Amma’s sambar"></label>
-  <label>Link (optional)<input id="recipeLink" type="url" maxlength="2000" placeholder="https://"></label>
-  <label>Ingredients, one on each line<textarea id="recipeIngredients" rows="5" placeholder="1 cup toor dal&#10;2 tomatoes"></textarea></label>
-  <label>Steps, one on each line (optional)<textarea id="recipeSteps" rows="4" maxlength="10000"></textarea></label>
-  <label>Minutes (optional)<input id="recipeMinutes" type="number" min="1" max="1440" step="1" inputmode="numeric"></label>
-  <button class="primary wide">Save recipe</button>
-  <button class="link danger" id="deleteRecipe" type="button" hidden>Delete this recipe</button>
-</form></dialog>
 <dialog id="askDialog" aria-labelledby="askTitle"><div class="stack"><h2 id="askTitle"></h2><p id="askText"></p><button class="primary wide" id="askYes" type="button"></button><button class="quiet wide" id="askNo" type="button"></button></div></dialog>
 <dialog id="inviteDialog" aria-label="Invite someone"><div class="stack">
   <h2>Invite someone to your home</h2>
@@ -125,7 +72,7 @@
 </div></dialog>
 <dialog id="deleteDialog" aria-label="Delete all your data"><form method="dialog" id="deleteForm">
   <h2>Delete all your data?</h2>
-  <p>This erases your orders, pantry, recipes, shopping list and account, and disconnects Gmail. It can’t be undone.</p>
+  <p>This erases your orders, everything else Hearth keeps for you and your account, and disconnects Gmail. It can’t be undone.</p>
   <p class="muted small">If other people share your home, it stays for them without your imported orders.</p>
   <button class="danger-fill wide" id="confirmDelete" type="submit">Delete everything</button><button class="quiet wide" id="cancelDelete" type="button">Keep my data</button>
 </form></dialog>

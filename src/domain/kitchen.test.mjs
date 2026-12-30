@@ -1,10 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import "../../kitchen.js";
-const { identify, useFirst, suggestMeals, buyAgain, LABELS, RECIPES, shortName, amountLeft, nearestLevel, isLow, ownRecipe, matchAll, section, estimate, worthAsking, spoken, outlook, firstLook, weekly } = globalThis.HearthKitchen;
+const { identify, suggestMeals, LABELS, RECIPES, shortName, plainName, section, spoken, purchases, plan, score, weekly } = globalThis.HearthKitchen;
 const now = new Date("2026-12-27T12:00");
-const item = (product_name, added_at = "2026-12-27", expires_on = null) => ({ product_name, added_at, expires_on, quantity: 1, quantity_received: 1 });
-const order = (day, names, extra = {}) => ({ order_type: "grocery", status: "delivered", delivered_at: day, order_lines: names.map(product_name => ({ product_name })), ...extra });
+const item = (product_name, added_at = "2026-12-27") => ({ product_name, added_at });
+const line = (product_name, ordered_quantity = 1, delivered_quantity = ordered_quantity) => ({ product_name, ordered_quantity, delivered_quantity });
+const order = (day, names, extra = {}) => ({ order_type: "grocery", status: "delivered", delivered_at: day, order_lines: names.map(name => typeof name === "string" ? line(name) : name), ...extra });
+const every = (days, name, times = 6, last = 0) => Array.from({ length: times }, (_, i) => order(new Date(now - (last + days * i) * 864e5).toISOString(), [name]));
 
 test("flavoured and packaged products are not mistaken for ingredients", () => {
   const cases = { "Lay's (American Style Cream & Onion Flavour) Potato Chips": ["snack", null], "NOICE Desi Moong Dal (No Palm Oil Namkeen & Snacks)": ["snack", null],
@@ -17,10 +19,6 @@ test("flavoured and packaged products are not mistaken for ingredients", () => {
 test("every recipe uses known ingredients", () => {
   for (const r of RECIPES) for (const key of [...r.needs, ...r.extras]) assert.ok(LABELS[key], `${r.name}: ${key}`);
 });
-test("use first: member's date wins, typical life otherwise, staples left out", () => {
-  const rows = useFirst([item("Rice"), item("Bread", "2026-12-24"), item("Milk", "2026-12-27", "2026-12-27"), item("Potato")], now);
-  assert.deepEqual(rows.map(r => [r.item.product_name, r.left, r.exact]), [["Milk", 0, true], ["Bread", 1, false]]);
-});
 test("meals: cookable now first, never more than one thing missing, oldest pack used", () => {
   const old = item("Beetroot", "2026-12-20");
   const meals = suggestMeals([item("Beetroot"), old, item("Brown Bread", "2026-12-25")], now);
@@ -29,106 +27,82 @@ test("meals: cookable now first, never more than one thing missing, oldest pack 
   assert.equal(meals.find(m => m.name === "Beetroot poriyal").uses[0], old);
   assert.deepEqual(suggestMeals([item("Potato Chips")], now), []);
 });
-test("buy again needs three separate days, and skips what is at home, listed, cancelled or tobacco", () => {
-  const orders = ["2026-12-01", "2026-12-08", "2026-12-15"].map(d => order(d, ["Onion (Eerulli)", "Fresh Eggs", "Tomato", "Gold Flake - 10 Sticks"]));
-  orders.push(order("2026-12-15", ["Milk", "Milk", "Milk"]), order("2026-12-26", ["Onion"], { status: "cancelled" }));
-  const due = buyAgain(orders, [item("Eggs pack of 6")], [{ name: "tomato" }], now);
-  assert.deepEqual(due.map(d => [d.name, d.every, d.since]), [["Onion", 7, 12]]);
-  assert.deepEqual(buyAgain(orders, [], [], new Date("2026-12-18T12:00")), []);
-});
-test("meals: expired food is never suggested, and a vegetable dish needs a vegetable", () => {
+test("meals: old food is never suggested, and a vegetable dish needs a vegetable", () => {
   const names = (...args) => suggestMeals(...args).map(m => m.name);
   assert.ok(!names([item("Bread")], now).includes("Vegetable sandwich"));
   assert.ok(names([item("Bread"), item("Cucumber")], now).includes("Vegetable sandwich"));
   assert.deepEqual(names([item("Chicken Curry Cut", "2026-12-20")], now), []);
-  assert.deepEqual(names([item("Beetroot", "2026-12-26", "2026-12-26")], now, () => true), []);
-  const old = [item("Beetroot", "2026-12-10")];
-  assert.deepEqual(names(old, now), []);
-  assert.ok(names(old, now, () => true).includes("Beetroot poriyal"));
 });
 test("short names drop sizes and slogans but keep brands", () => {
   const cases = { "Onion (Eerulli) 1 kg": "Onion", "Farm Eggs | Pack of 12": "Eggs", "Aashirvaad Atta 5 kg": "Aashirvaad Atta", "Fortune Mustard Oil (Kachi Ghani) - 1 L": "Fortune Mustard Oil", "Mango Alphonso": "Mango Alphonso", "Superior Atta, 100 % Whole Wheat Flour, 0% Maida": "Superior Atta", "Cotton Trunk - Navy (Pack of 2, L)": "Cotton Trunk - Navy", "500 g": "500 g" };
   for (const [name, short] of Object.entries(cases)) assert.equal(shortName(name), short);
 });
-test("amounts use only what the name or member says", () => {
-  const left = (product_name, quantity, quantity_received, unit = "item") => amountLeft({ product_name, quantity, quantity_received, unit });
-  assert.equal(left("Onion 1 kg", 0.5, 1), "About 500 g");
-  assert.equal(left("Milk 500 ml", 4, 4), "2 litres");
-  assert.equal(left("Eggs pack of 12", 0.5, 1), "About 6 pieces");
-  assert.equal(left("Roasted Peanut (26g Protein Per Pack)", 1, 1), "");
-  assert.equal(left("Tomato", 1, 1), "");
-  assert.equal(left("Tomato", 0.5, 1), "About half left");
-  assert.equal(left("Tomato", 0.25, 1), "A little left");
-  assert.equal(left("Tomato", 3, 4), "3 packs");
-  assert.equal(left("Rice", 1.5, 2, "kg"), "About 1.5 kg");
-});
-test("levels: nearest choice and running low", () => {
-  const at = (quantity, quantity_received, product_name = "Rice") => ({ product_name, quantity, quantity_received });
-  assert.deepEqual([[1, 1], [0.5, 1], [0.25, 1], [3, 4], [1, 4], [0.01, 1]].map(([q, r]) => nearestLevel(at(q, r))), [1, 0.5, 0.25, 0.5, 0.25, 0.25]);
-  assert.ok(isLow(at(0.25, 1))); assert.ok(!isLow(at(0.5, 1)));
-});
-test("own recipes: known ingredients are matched, spices are never missing", () => {
-  const own = ownRecipe({ id: "r", name: "Amma’s dal", minutes: null, ingredients: ["1 cup toor dal", "2 tomatoes", "salt", "curry leaves"], steps: "Boil.\n\nTemper." });
-  assert.deepEqual([own.needs, own.steps], [["dal", "tomato"], ["Boil.", "Temper."]]);
-  const [found] = matchAll([own], [item("Toor Dal")], now);
-  assert.deepEqual([found.missing, found.ready], [["tomato"], false]);
-  assert.equal(suggestMeals([item("Toor Dal"), item("Tomato")], now, undefined, [own])[0].name, "Amma’s dal");
-  assert.equal(matchAll([ownRecipe({ name: "Link only", ingredients: [], steps: "" })], [], now)[0].ready, false);
-});
 test("pantry sections", () => {
   assert.deepEqual(["Milk", "Onion", "Rice", "Lay's Chips", "Soap", "Thing"].map(section), ["fridge", "produce", "basics", "snack", "home", "other"]);
 });
 
-const states = (pantry, orders = [], at = now) => { const found = estimate(pantry, orders, at); return pantry.map(row => found.get(row).state); };
-test("estimates: bought recently, probably low, probably finished", () => {
-  assert.deepEqual(states([item("Broccoli", "2026-12-26"), item("Broccoli x", "2026-12-26")]), ["have", "have"]);
-  // Broccoli keeps 4 days, so a purchase is taken to last about 6.
-  assert.deepEqual(["2026-12-24", "2026-12-21", "2026-12-18"].map(day => states([item("Broccoli", day)])[0]), ["have", "low", "gone"]);
-  // Buying rhythm beats the general figure, but fresh food never outlives twice its usual life.
-  const often = ["2026-12-05", "2026-12-15", "2026-12-25"].map(day => order(day, ["Rice"]));
-  assert.deepEqual(["2026-12-20", "2026-12-18", "2026-12-10"].map(day => states([item("Rice", day)], often)[0]), ["have", "low", "gone"]);
-  assert.equal(states([item("Peas", "2026-12-26")])[0], "have");
-  assert.deepEqual(states([item("String Light", "2026-11-05"), item("String Light 2", "2026-09-05")]), ["have", "gone"], "things that aren't used up never run low");
+test("newly told-apart products", () => {
+  for (const [name, key] of Object.entries({ "NOICE 5 Seed Multigrain Bread (Zero Maida)": "bread", "Sweet Potato (Genasu)": "sweetpotato", "Spring Onion (Hasiru Eerulli)": "springonion", "Mtr Kashmiri Chilli": null, "Tender Coconut (Elaneer)": "coconut", "FOBS Basa Boneless cubes": "fish", "Healthy Master Beetroot Chips": null })) assert.equal(identify(name).key, key, name);
 });
-test("estimates: a newer purchase replaces the old fresh one, other products only when identical", () => {
-  assert.deepEqual(states([item("Indian Tomato", "2026-12-25"), item("Tomato Local", "2026-12-27")]), ["gone", "have"]);
-  assert.deepEqual(states([item("Amul Cheese", "2026-12-20"), item("Amul Cheese", "2026-12-26"), item("Papaya", "2026-12-25"), item("Orange", "2026-12-27")]), ["gone", "have", "have", "have"]);
+const names = rows => rows.map(row => row.name);
+test("plan: something due is listed with how often it is bought, and drops off once it is ordered", () => {
+  const due = plan(every(10, "Onion (Eerulli)", 9, 11), now);
+  assert.deepEqual(names(due.buy), ["Onions"]);
+  assert.equal(due.buy[0].since, 11);
+  assert.ok(due.buy[0].every >= 8 && due.buy[0].every <= 12, String(due.buy[0].every));
+  const bought = plan([order("2026-12-27T08:00", ["Onion"]), ...every(10, "Onion (Eerulli)", 9, 11)], now);
+  assert.deepEqual([bought.buy, bought.maybe], [[], []]);
 });
-test("estimates: what a member says always wins and restarts the guess", () => {
-  const said = (day, extra) => ({ ...item("Onion", "2026-11-01"), quantity: 1, quantity_received: 1, checked_at: day, ...extra });
-  assert.deepEqual(states([item("Onion", "2026-11-01")]), ["gone"]);
-  assert.deepEqual(states([said("2026-12-26")]), ["have"]);
-  const little = said("2026-12-26", { quantity: 0.25 }), found = estimate([little], [], now).get(little);
-  assert.deepEqual([found.state, found.sure], ["low", true]);
-  assert.deepEqual(worthAsking(estimate([little], [], now)), []);
-  assert.deepEqual(states([item("Onion", "2026-11-01", "2027-01-10"), item("Curd", "2026-12-01", "2026-12-20")]), ["have", "have"], "a date the member typed is never guessed away");
+test("plan: needs three separate days, delivered groceries only", () => {
+  assert.equal(plan(every(5, "Milk", 2, 5), now).learning, true);
+  assert.deepEqual(plan([order("2026-12-10", ["Milk", "Milk", "Milk"]), order("2026-12-10", ["Milk"])], now).buy, []);
+  const cancelled = every(5, "Milk", 6, 5).map(row => ({ ...row, status: "cancelled" })), meals = every(5, "Milk", 6, 5).map(row => ({ ...row, order_type: "restaurant" }));
+  assert.equal(plan([...cancelled, ...meals], now).count, 0);
 });
-test("questions: only food probably running out, regular purchases first, never tobacco or adverts", () => {
-  const orders = ["2026-11-27", "2026-12-07", "2026-12-17"].map(day => order(day, ["Onion", "Gold Flake - 10 Sticks"]));
-  const pantry = [item("Broccoli", "2026-12-21"), item("Onion", "2026-12-17"), item("Gold Flake - 10 Sticks", "2026-12-17"), item("Lay's Chips", "2026-12-14"), item("Cutlery Set", "2026-11-17")];
-  assert.deepEqual(worthAsking(estimate(pantry, orders, now)).map(row => row.product_name), ["Onion", "Broccoli"]);
+test("plan: never lists snacks, household things, tobacco or adverts", () => {
+  const orders = ["Lay's Chips", "Gold Flake - 10 Sticks", "Garbage Bags", "Flyer - Sale", "Cadbury Chocolate"].flatMap(name => every(7, name, 8, 7)), got = plan(orders, now);
+  assert.deepEqual([got.buy, got.maybe, got.eat, got.cook], [[], [], [], null]);
 });
-test("outlook: buy what has probably run out, not what someone just confirmed, listed, or stopped buying", () => {
-  const orders = ["2026-11-27", "2026-12-07", "2026-12-17"].map(day => order(day, ["Onion"])), old = item("Onion", "2026-12-17");
-  assert.deepEqual(outlook(orders, [old], [], now).buy.map(row => row.name), ["Onion"]);
-  assert.deepEqual(outlook(orders, [{ ...old, checked_at: "2026-12-27" }], [], now).buy, []);
-  assert.deepEqual(outlook(orders, [old], [{ name: "onions", is_done: false }], now).buy, []);
-  assert.deepEqual(outlook(orders, [], [], new Date("2027-02-20T12:00")).buy, []);
-  const little = { ...item("Milk", "2026-12-27"), quantity: 0.25, quantity_received: 1, checked_at: "2026-12-27" };
-  assert.deepEqual(outlook([], [little], [], now).buy.map(row => [row.name, row.sure]), [["Milk", true]]);
+test("plan: a habit that stopped fades away by itself", () => {
+  assert.deepEqual(names(plan(every(7, "Milk", 10, 7), now).buy), ["Milk"]);
+  const stopped = plan([order("2026-12-26", ["Rice"]), ...every(7, "Milk", 10, 120)], now);
+  assert.deepEqual([stopped.buy, stopped.maybe], [[], []]);
 });
-test("first look and weekly message are plain sentences, and stay quiet when there is nothing to say", () => {
-  const orders = ["2026-11-27", "2026-12-07", "2026-12-17"].map(day => order(day, ["Onion (Eerulli)"]));
-  assert.equal(firstLook(orders, [], [], now), "You buy onions about every 10 days, and you’re probably out.");
-  assert.equal(firstLook(orders, [item("Onion (Eerulli)", "2026-12-17")], [], now), "You buy onions about every 10 days, and you’re probably running low.");
-  assert.equal(firstLook(orders, [item("Onion", "2026-12-17")], [], new Date("2026-12-20")), "You buy onions about every 10 days. Hearth will tell you when it’s time again.");
-  assert.equal(firstLook([], [item("Rice")], [], now), "You probably have 1 thing at home from your recent orders.");
-  assert.equal(firstLook([], [], [], now), "");
-  assert.equal(weekly(orders, [item("Indian Tomato", "2026-12-23"), item("Curd", "2026-12-25")], [], now), "Use the tomatoes and curd soon. You’re probably low on onions.");
-  assert.equal(weekly([], [item("Rice")], [], now), "");
-  assert.deepEqual(["Farm Eggs | Pack of 12", "Aashirvaad Atta 5 kg", "Dal", "Papaya (Semi-ripe)"].map(spoken), ["eggs", "Aashirvaad Atta", "dal", "Papaya"]);
+test("plan: buying more than usual moves the next time further away", () => {
+  const usual = every(10, "Amul Taaza Tetra", 8, 9), double = usual.map((row, i) => i ? row : { ...row, order_lines: [line("Amul Taaza Tetra", 6)] });
+  assert.equal(plan(usual, now).buy.length, 1);
+  assert.equal(plan(double, now).buy.length, 0);
+});
+test("plan: eat first covers food that spoils within days, never what is past it, missing, or keeps for weeks", () => {
+  const got = plan([order("2026-12-24", ["Banana", "Tomato", line("Papaya", 1, 0), "Garlic", "Rice"]), order("2026-12-10", ["Broccoli"]), order("2026-12-26", ["Bread"])], now);
+  assert.deepEqual(got.eat.map(row => [row.name, row.left]), [["Bananas", 1], ["Tomatoes", 3], ["Bread", 3]]);
+});
+test("plan: an item someone once marked missing still counts as a habit", () => {
+  const missing = every(10, "Onion", 9, 11).map(row => ({ ...row, order_lines: [line("Onion", 1, 0)] }));
+  assert.deepEqual(names(plan(missing, now).buy), ["Onions"]);
+});
+test("plan: tonight's idea only uses what was ordered recently", () => {
+  const { cook } = plan([order("2026-12-26", ["Beetroot"])], now);
+  assert.equal(cook.name, "Beetroot poriyal");
+  assert.equal(plan([order("2026-11-01", ["Beetroot"])], now).cook, null);
+  assert.equal(plan([], now).cook, null);
+});
+test("plan: works on an empty home and ignores orders from later than now", () => {
+  assert.deepEqual(plan([], now), { count: 0, buy: [], maybe: [], eat: [], cook: null, learning: true });
+  assert.equal(plan(every(5, "Milk", 5, -30), now).count, 0);
+  assert.equal(purchases([order("2026-12-20", ["Milk", line("Milk", 2)])], now).rows[0].buys[0].amount, 3);
+});
+test("score: compares the list with what was really ordered next", () => {
+  const steady = score(every(7, "Milk", 20, 1), now);
+  assert.ok(steady.said >= 5 && steady.right === steady.said, JSON.stringify(steady));
+  assert.deepEqual(score([], now), { said: 0, right: 0 });
+});
+test("weekly message: plain sentences, and quiet when there is nothing to say", () => {
+  assert.equal(weekly([...every(10, "Onion (Eerulli)", 9, 11), order("2026-12-24", ["Banana"])], now), "Buy onions. Eat the bananas first.");
+  assert.equal(weekly([order("2026-12-26", ["Rice"])], now), "");
+  assert.deepEqual(["Farm Eggs | Pack of 12", "Aashirvaad Atta 5 kg", "Toor Dal", "Papaya (Semi-ripe)"].map(spoken), ["eggs", "atta", "dal", "Papaya"]);
 });
 
 test("small labels say what it is, without the brand", () => {
-  for (const [name, label] of [["Tata Sampann Unpolished Toor Dal 1 kg", "Toor Dal"], ["SUPREME HARVEST Kasuri Methi", "Kasuri Methi"], ["Tata Salt", "Salt"], ["Onion (Eerulli)", "Onion"], ["Kitkat Chunky Bar", "Kitkat Chunky Bar"], ["Amul", "Amul"], ["NOICE Pure", "NOICE Pure"]]) assert.equal(HearthKitchen.plainName(name), label);
+  for (const [name, label] of [["Tata Sampann Unpolished Toor Dal 1 kg", "Toor Dal"], ["SUPREME HARVEST Kasuri Methi", "Kasuri Methi"], ["Tata Salt", "Salt"], ["Onion (Eerulli)", "Onion"], ["Kitkat Chunky Bar", "Kitkat Chunky Bar"], ["Amul", "Amul"], ["NOICE Pure", "NOICE Pure"]]) assert.equal(plainName(name), label);
 });

@@ -9,6 +9,8 @@
     ["basics", "gingergarlic", /\bginger[ -]*(and |& )?garlic paste\b/, "Ginger garlic paste"],
     ["basics", null, /\b(ketchup|sauce|pickle|jam|mayonnaise|honey|sugar|salt|tea|coffee)\b/],
     ["basics", "peanutbutter", /\bpeanut butter\b/, "Peanut butter"],
+    ["fresh", "bread", /\b(bread|loaf|pav|buns?)\b(?! (crumbs|flour))/, "Bread", 4],
+    ["basics", null, /\b(kashmiri chilli|chilli whole)\b/],
     ["basics", null, /\b(kasuri methi|masala|powder|pepper|jeera|cumin|turmeric|haldi|seeds?|chill?i flakes|spice mix|oregano|coconut milk|rice flour|corn ?flour)\b/],
     ["fresh", "batter", /\bbatter\b/, "Batter", 5],
     ["fresh", "sausage", /\bsausages?\b/, "Sausages", 5],
@@ -16,7 +18,6 @@
     ["fresh", "egg", /\beggs?\b/, "Eggs", 21],
     ["fresh", "paneer", /\bpaneer\b/, "Paneer", 7],
     ["fresh", "curd", /\b(curd|dahi|yogh?urt)\b/, "Curd", 5],
-    ["fresh", "bread", /\b(bread|loaf|pav|buns?)\b/, "Bread", 4],
     ["fresh", "butter", /\bbutter\b/, "Butter", 60],
     ["basics", "milk", /\b(milk|amul taaza)\b.*\b(tetra|uht)\b/, "Milk"], // Long-life packs keep unopened.
     ["fresh", "milk", /\bmilk\b/, "Milk", 3],
@@ -33,7 +34,11 @@
     ["fresh", "beans", /\bbeans\b/, "Beans", 5],
     ["fresh", "beetroot", /\bbeetroots?\b/, "Beetroot", 10],
     ["fresh", "carrot", /\bcarrots?\b/, "Carrot", 10],
+    ["fresh", "sweetpotato", /\bsweet potato(es)?\b/, "Sweet potato", 14],
     ["fresh", "potato", /\bpotato(es)?\b/, "Potato", 21],
+    ["fresh", "springonion", /\bspring onions?\b/, "Spring onion", 5],
+    ["fresh", "coconut", /\btender coconuts?\b/, "Tender coconut", 5],
+    ["fresh", "fish", /\b(fish|basa|catla|rohu|salmon|prawns?|pomfret|surmai)\b/, "Fish", 2],
     ["fresh", "onion", /\bonions?\b/, "Onion", 21],
     ["fresh", "tomato", /\btomato(es)?\b/, "Tomato", 6],
     ["fresh", "capsicum", /\bcapsicums?\b/, "Capsicum", 6],
@@ -109,17 +114,12 @@
   const midnight = value => { const d = String(value).length === 10 ? new Date(value + "T00:00") : new Date(value); d.setHours(0, 0, 0, 0); return d; };
   const daysBetween = (from, to) => Math.round((midnight(to) - midnight(from)) / DAY);
 
-  // Days left for one pantry item. A date the member entered always beats the typical figure.
   function daysLeft(item, now) {
-    if (item.expires_on) return { left: daysBetween(now, item.expires_on), exact: true };
     const { days } = identify(item.product_name);
-    return days ? { left: days - daysBetween(item.added_at, now), exact: false } : null;
-  }
-  function useFirst(pantry, now = new Date()) {
-    return pantry.map(item => ({ item, ...daysLeft(item, now) })).filter(row => row.left !== undefined && row.left <= 7).sort((a, b) => a.left - b.left);
+    return days ? { left: days - daysBetween(item.added_at, now) } : null;
   }
 
-  /* ---------- Names and amounts ---------- */
+  /* ---------- Names ---------- */
   const FRIDGE = new Set(["batter", "sausage", "chicken", "egg", "paneer", "curd", "bread", "butter", "milk"]);
   function section(name) {
     const { kind, key } = identify(name);
@@ -141,44 +141,12 @@
     const short = shortName(name).replace(/[’‘]/g, "'").replace(/\s*\(.*$/, ""), plain = short.replace(BRANDS, "").replace(PRAISE, " ").replace(/\s+/g, " ").trim();
     return /[a-z]{3}/i.test(plain) ? plain.charAt(0).toUpperCase() + plain.slice(1) : short;
   }
-  const tidy = n => String(Math.round(n * 100) / 100);
-  function measure(n, unit) {
-    if (unit === "g" && n >= 1000) return tidy(n / 1000) + " kg";
-    if (unit === "ml" && n >= 1000) return tidy(n / 1000) + " litre" + (n === 1000 ? "" : "s");
-    return tidy(n) + " " + unit;
-  }
-  // What is left, in words. Pack sizes come only from the product's own name; nothing is guessed.
-  function amountLeft(item, quantity = Number(item.quantity)) {
-    const received = Number(item.quantity_received) || quantity, partly = quantity < received && quantity % 1 !== 0, about = partly ? "About " : "";
-    if (quantity <= 0) return "None left";
-    if (item.unit !== "item") return `${about}${tidy(quantity)} ${item.unit}`;
-    const size = SIZE.exec(item.product_name), count = COUNT.exec(item.product_name);
-    if (count) return `${about}${Math.max(1, Math.round(quantity * Number(count[1] || count[2])))} pieces`;
-    if (size) {
-      const unit = size[2].toLowerCase(), big = /^(k|l)/.test(unit);
-      return about + measure(quantity * Number(size[1]) * (big ? 1000 : 1), /^(k|g)/.test(unit) ? "g" : "ml");
-    }
-    if (received === 1) return quantity === 1 ? "" : quantity > 0.3 ? "About half left" : "A little left";
-    return partly ? `About ${tidy(Math.round(quantity * 2) / 2 || 0.5)} of ${tidy(received)} packs` : quantity === 1 ? "1 pack" : `${tidy(quantity)} packs`;
-  }
-  const LEVELS = [["None", 0], ["A little", 0.25], ["Half", 0.5], ["All", 1]];
-  const share = item => Number(item.quantity) / (Number(item.quantity_received) || Number(item.quantity));
-  const nearestLevel = item => LEVELS.reduce((best, level) => level[1] && Math.abs(level[1] - share(item)) < Math.abs(best[1] - share(item)) ? level : best, LEVELS[1])[1];
-  const isLow = item => share(item) <= 0.3 && section(item.product_name) !== "other";
-
   /* ---------- Recipes ---------- */
-  // A member's own recipe, in the same shape as the built-in ones. Lines Hearth can't place (salt, spices)
-  // are shown but never reported as missing.
-  function ownRecipe(row) {
-    const keys = [...new Set(row.ingredients.map(line => identify(line)).filter(found => found.key && !["home", "snack"].includes(found.kind)).map(found => found.key))];
-    return { ...row, own: true, needs: keys, extras: [], needsExtra: false, steps: row.steps.split(/\n+/).map(step => step.trim()).filter(Boolean) };
-  }
-  // Ingredient -> pantry row to finish first. Food past its date, or past its typical life unless
-  // checked and kept, is left out.
-  function onHand(pantry, now, checked) {
+  // Ingredient -> pantry row to finish first. Food past its typical life is left out.
+  function onHand(pantry, now) {
     const have = new Map();
     const rows = pantry.map(item => ({ item, key: identify(item.product_name).key, left: daysLeft(item, now)?.left ?? 999 }))
-      .filter(row => row.left >= 0 || (!row.item.expires_on && checked(row.item)));
+      .filter(row => row.left >= 0);
     for (const row of rows.sort((a, b) => a.left - b.left)) if (row.key && !have.has(row.key)) have.set(row.key, row);
     return have;
   }
@@ -187,107 +155,87 @@
     return { ...recipe, uses: uses.map(row => row.item), missing: recipe.needs.filter(key => !have.has(key)), urgent: uses.filter(row => row.left <= 4).map(row => row.item),
       ready: recipe.needs.length > 0 && recipe.needs.every(key => have.has(key)) && (!recipe.needsExtra || recipe.extras.some(key => have.has(key))) };
   }
-  const matchAll = (recipes, pantry, now = new Date(), checked = () => false) => { const have = onHand(pantry, now, checked); return recipes.map(recipe => match(recipe, have)); };
-  function suggestMeals(pantry, now = new Date(), checked = () => false, own = []) {
-    return matchAll([...own, ...RECIPES], pantry, now, checked)
+  const matchAll = (recipes, pantry, now = new Date()) => { const have = onHand(pantry, now); return recipes.map(recipe => match(recipe, have)); };
+  function suggestMeals(pantry, now = new Date()) {
+    return matchAll(RECIPES, pantry, now)
       .filter(meal => meal.missing.length < meal.needs.length && meal.missing.length <= 1 && (meal.ready || meal.missing.length))
       .filter(meal => !meal.needsExtra || meal.ready)
-      .sort((a, b) => a.missing.length - b.missing.length || b.urgent.length - a.urgent.length || Boolean(b.own) - Boolean(a.own) || b.uses.length - a.uses.length || (a.minutes || 999) - (b.minutes || 999));
+      .sort((a, b) => a.missing.length - b.missing.length || b.urgent.length - a.urgent.length || b.uses.length - a.uses.length || (a.minutes || 999) - (b.minutes || 999));
   }
 
   const keyOf = name => { const found = identify(name); return found.key && found.key !== "fruit" ? found.key : String(name).toLowerCase().trim(); };
-  // How often each thing is bought: at least three separate days, usual gap in days.
-  function habits(orders) {
-    const history = new Map();
-    for (const order of orders) {
-      if (order.order_type !== "grocery" || order.status === "cancelled") continue;
-      for (const line of order.order_lines) {
-        if (/^flyer\b|cigarette|gold flake|marlboro/i.test(line.product_name)) continue; // Never nudge adverts or tobacco.
-        const key = keyOf(line.product_name), entry = history.get(key) || { days: new Set() };
-        entry.days.add(midnight(order.delivered_at).getTime());
-        entry.name = LABELS[key] || shortName(line.product_name);
-        history.set(key, entry);
-      }
-    }
-    const found = new Map();
-    for (const [key, { days, name }] of history) {
-      if (days.size < 3) continue;
-      const dates = [...days].sort((a, b) => a - b);
-      const gaps = dates.slice(1).map((d, i) => Math.round((d - dates[i]) / DAY)).sort((a, b) => a - b);
-      found.set(key, { key, name, times: days.size, every: Math.round((gaps[Math.floor((gaps.length - 1) / 2)] + gaps[Math.ceil((gaps.length - 1) / 2)]) / 2), last: dates.at(-1) });
-    }
-    return found;
-  }
-  const NEVER_ASK = /^flyer\b|cigarette|gold flake|marlboro|\d+ sticks/i;
-  const snack = name => Number(identify(name).kind === "snack");
-  // Things usually bought by now that are neither at home nor on the list. After three missed rounds
-  // the home has stopped buying it, so Hearth stops mentioning it.
-  function buyAgain(orders, pantry, list, now = new Date()) {
-    const skip = new Set([...pantry.map(item => keyOf(item.product_name)), ...list.map(item => keyOf(item.name))]);
-    return [...habits(orders).values()].filter(row => !skip.has(row.key))
-      .map(row => ({ ...row, since: daysBetween(row.last, now), last: new Date(row.last).toISOString() }))
-      .filter(row => row.since >= row.every * 0.8 && row.since <= Math.max(row.every * 3, 14)).sort((a, b) => snack(a.name) - snack(b.name) || b.since / b.every - a.since / a.every);
-  }
-
-  /* ---------- What is probably left ---------- */
-  // Days one purchase lasts when there is no buying rhythm to go by. Rough on purpose, and always worded as a guess.
-  const LASTS = { fresh: 14, basics: 60, snack: 14, home: 60, other: 45 };
-  function lasts(name, habit) {
-    const { kind, days } = identify(name);
-    if (!habit) return days ? days * 1.5 : LASTS[kind];
-    return Math.max(2, days ? Math.min(habit.every, days * 2) : habit.every);
-  }
-  // Fresh things replace each other whatever the brand; anything else only the same product.
-  const sameThing = name => { const { kind, key } = identify(name); return kind === "fresh" && key && key !== "fruit" ? key : String(name).toLowerCase().trim(); };
-  // Pantry item -> { state: "have" | "low" | "gone", sure, used, habit }. Nothing is written anywhere: a member's own
-  // word (amount, expiry date, "still have it") always wins, and the guess restarts from there.
-  function estimate(pantry, orders, now = new Date()) {
-    const rhythm = habits(orders), newest = new Map(), found = new Map();
-    for (const item of pantry) { const key = sameThing(item.product_name), at = new Date(item.added_at).getTime(); if (!(newest.get(key) > at)) newest.set(key, at); }
-    for (const item of pantry) {
-      const habit = rhythm.get(keyOf(item.product_name)), low = isLow(item), since = item.checked_at || item.added_at;
-      if (item.expires_on) { found.set(item, { state: low ? "low" : "have", sure: true, used: 0, habit }); continue; }
-      const life = lasts(item.product_name, habit), part = Math.min(1, share(item));
-      const used = midnight(newest.get(sameThing(item.product_name))) > midnight(since) ? Infinity
-        : daysBetween(since, now) / (item.checked_at ? Math.max(3, life * Math.min(part, 0.5)) : life * Math.max(part, 0.25));
-      found.set(item, { state: used > 1.2 ? "gone" : low || (used > 0.8 && (habit || !["home", "other"].includes(section(item.product_name)))) ? "low" : "have", sure: low && used <= 0.8, used, habit });
-    }
-    return found;
-  }
-  // The things worth one Yes/No question: food that is probably running out, regular purchases first.
-  const worthAsking = guesses => [...guesses].filter(([item, guess]) => guess.state === "low" && !guess.sure && !NEVER_ASK.test(item.product_name)
-      && (guess.habit || ["produce", "fridge", "basics"].includes(section(item.product_name))))
-    .sort(([, a], [, b]) => Boolean(b.habit) - Boolean(a.habit) || b.used - a.used).map(([item]) => item);
-
-  const PLURAL = { tomato: "tomatoes", onion: "onions", potato: "potatoes", carrot: "carrots", cucumber: "cucumbers", banana: "bananas", lemon: "lemons", mushroom: "mushrooms" };
-  // The way a person would say it: "onions", "milk", "Aashirvaad Atta".
-  const spoken = name => { const { kind, key } = identify(name); return PLURAL[key] || (name === LABELS[key] || (kind === "fresh" && key !== "fruit") ? LABELS[key].toLowerCase() : shortName(name)); };
+  /* ---------- The plan: everything on the page, from order history alone ---------- */
+  const PLURAL = { tomato: "tomatoes", onion: "onions", potato: "potatoes", carrot: "carrots", cucumber: "cucumbers", banana: "bananas", lemon: "lemons", mushroom: "mushrooms", chilli: "green chillies", capsicum: "capsicums", coconut: "tender coconuts", sweetpotato: "sweet potatoes", springonion: "spring onions" };
+  // The way a person would say it: "onions", "milk", "Toor Dal".
+  const spoken = name => { const { key } = identify(name); return PLURAL[key] || (key && key !== "fruit" ? LABELS[key].toLowerCase() : plainName(name)); };
   const list = names => names.length < 2 ? names.join("") : names.slice(0, -1).join(", ") + " and " + names.at(-1);
+  const title = text => text.charAt(0).toUpperCase() + text.slice(1);
+  const AHEAD = 10; // "Buy" means: probably needed within this many days.
+  const HALF = 45; // A purchase this many days old counts half as much as one today, so habits can change.
 
-  // Everything Hearth would tell this home right now. The Home screen, the first look and the weekly message share it.
-  function outlook(orders, pantry, shopping, now = new Date()) {
-    const guesses = estimate(pantry, orders, now), state = item => guesses.get(item).state;
-    const here = pantry.filter(item => state(item) !== "gone"), enough = here.filter(item => state(item) === "have"), wanted = shopping.filter(item => !item.is_done);
-    const onList = name => wanted.some(item => keyOf(item.name) === keyOf(name));
-    const told = here.filter(item => isLow(item) && !onList(item.product_name)).map(item => ({ key: keyOf(item.product_name), name: shortName(item.product_name), item, sure: guesses.get(item).sure }));
-    const due = buyAgain(orders, [...enough, ...told.map(row => row.item)], wanted, now).map(row => ({ ...row, item: here.find(item => keyOf(item.product_name) === row.key) }));
-    return { guesses, here, gone: pantry.filter(item => state(item) === "gone"), ask: worthAsking(guesses), use: useFirst(here, now), buy: [...told, ...due] };
+  // Food only -> its purchases, oldest first. Two orders on one day are one purchase.
+  function purchases(orders, now) {
+    const found = new Map();
+    const past = orders.filter(order => order.order_type === "grocery" && order.status === "delivered" && new Date(order.delivered_at) <= now).sort((a, b) => new Date(a.delivered_at) - new Date(b.delivered_at));
+    for (const order of past) for (const line of order.order_lines) {
+      if (!["produce", "fridge", "basics"].includes(section(line.product_name))) continue;
+      const key = keyOf(line.product_name), at = midnight(order.delivered_at).getTime(), amount = Number(line.ordered_quantity) || 1;
+      const row = found.get(key) || { key, buys: [] }, last = row.buys.at(-1);
+      // Someone can have taken a line out because it never arrived. It still shows the habit, but it isn't at home.
+      const arrived = line.delivered_quantity == null || Number(line.delivered_quantity) > 0;
+      if (last?.at === at) { last.amount += amount; last.arrived ||= arrived; } else row.buys.push({ at, amount, arrived });
+      row.product = line.product_name; row.name = title(spoken(line.product_name));
+      found.set(key, row);
+    }
+    return { rows: [...found.values()], first: past[0] && midnight(past[0].delivered_at).getTime(), count: past.length };
   }
-  const days = n => n === 1 ? "every day" : `every ${n} days`;
-  // The first thing a new member reads: one true sentence about their own kitchen.
-  function firstLook(orders, pantry, shopping, now = new Date()) {
-    const { here, buy } = outlook(orders, pantry, shopping, now), regular = [...habits(orders).values()].filter(row => !snack(row.name)).sort((a, b) => b.times - a.times);
-    const due = buy.filter(row => row.every && !snack(row.name)).sort((a, b) => b.times - a.times)[0];
-    if (due) return `You buy ${spoken(due.name)} about ${days(due.every)}, and you’re probably ${due.item ? "running low" : "out"}.`;
-    if (regular.length) return `You buy ${spoken(regular[0].name)} about ${days(regular[0].every)}. Hearth will tell you when it’s time again.`;
-    return here.length ? `You probably have ${here.length === 1 ? "1 thing" : here.length + " things"} at home from your recent orders.` : "";
+  // Adds how often it is bought (recent months count more), how long the last purchase should last,
+  // and the chance it is bought again within AHEAD days.
+  function rhythm(row, first, now) {
+    const ago = at => daysBetween(at, now), weight = days => 2 ** (-days / HALF);
+    const span = Math.max(14, ago(first));
+    const rate = row.buys.reduce((sum, buy) => sum + weight(ago(buy.at)), 0) / (HALF / Math.LN2 * (1 - weight(span)));
+    const last = row.buys.at(-1), usual = row.buys.reduce((sum, buy) => sum + buy.amount, 0) / row.buys.length;
+    const every = 1 / rate, lasts = every * Math.min(2, Math.max(0.6, last.amount / usual)), since = ago(last.at), used = since / lasts;
+    return { ...row, times: row.buys.length, every: Math.max(1, Math.round(every)), lasts, since, used, chance: (1 - Math.exp(-rate * AHEAD)) * (used + AHEAD / 2 / lasts < 0.8 ? 0.5 : 1) };
+  }
+  function toBuy(rows, first, now) {
+    const due = rows.filter(row => row.buys.length >= 3).map(row => rhythm(row, first, now)).filter(row => row.used >= 0.65).sort((a, b) => b.chance - a.chance);
+    const buy = due.filter(row => row.chance >= SURE).slice(0, 5);
+    return { buy, maybe: due.filter(row => !buy.includes(row) && row.chance >= PERHAPS).slice(0, 4) };
+  }
+  const SURE = 0.3, PERHAPS = 0.2; // Tuned on nine months of one home’s orders: about two in three "buy" items were bought within AHEAD days.
+  // left is only for food that spoils within two weeks. It is typical, not a real expiry date.
+  function plan(orders, now = new Date()) {
+    const { rows, first, count } = purchases(orders, now), { buy, maybe } = toBuy(rows, first, now);
+    // What is probably still at home: the newest purchase of each thing, until it is usually used up or past its best.
+    const home = rows.filter(row => row.buys.at(-1).arrived).map(row => {
+      const { days } = identify(row.product), known = row.buys.length >= 3 ? rhythm(row, first, now) : null, since = daysBetween(row.buys.at(-1).at, now);
+      return { ...row, since, left: days && days <= 14 ? days - since : null, until: Math.min(days ?? 60, known ? Math.max(3, known.lasts * 1.2) : 60) };
+    }).filter(row => row.since <= row.until);
+    const eat = home.filter(row => row.left !== null && row.left <= 3).sort((a, b) => a.left - b.left).slice(0, 5);
+    const meals = suggestMeals(home.map(row => ({ id: row.key, product_name: row.product, added_at: new Date(row.buys.at(-1).at).toISOString() })), now).filter(meal => meal.ready);
+    // The best few take turns, so the page isn't the same every evening.
+    const cook = meals.length ? meals[Math.floor(midnight(now) / DAY) % Math.min(3, meals.length)] : null;
+    return { count, buy, maybe, eat, cook, learning: !buy.length && !maybe.length && !rows.some(row => row.buys.length >= 3) };
+  }
+  // Checks Hearth against what really happened: for each past day, was its list bought in the next days?
+  function score(orders, now = new Date(), days = 60) {
+    let said = 0, right = 0;
+    for (let day = 0; day < days; day++) {
+      const then = new Date(now - (AHEAD + day) * DAY), until = new Date(+then + AHEAD * DAY);
+      const { buy, count } = plan(orders, then);
+      if (count < 5) break;
+      const later = new Set(purchases(orders, until).rows.filter(row => row.buys.at(-1).at > midnight(then).getTime()).map(row => row.key));
+      said += buy.length; right += buy.filter(row => later.has(row.key)).length;
+    }
+    return { said, right };
   }
   // The weekly message, or "" when there is nothing worth interrupting someone for.
-  function weekly(orders, pantry, shopping, now = new Date()) {
-    const { use, buy } = outlook(orders, pantry, shopping, now), unique = names => [...new Set(names)].slice(0, 3);
-    const first = unique(use.filter(row => row.left <= 3 && row.left >= -2).map(row => spoken(row.item.product_name))), low = unique(buy.filter(row => !snack(row.name)).map(row => spoken(row.name)));
-    return [first.length ? `Use the ${list(first)} soon.` : "", low.length ? `You’re probably low on ${list(low)}.` : ""].filter(Boolean).join(" ");
+  function weekly(orders, now = new Date()) {
+    const { buy, eat } = plan(orders, now), names = rows => list(rows.slice(0, 4).map(row => spoken(row.product)));
+    return [buy.length ? `Buy ${names(buy)}.` : "", eat.length ? `Eat the ${names(eat)} first.` : ""].filter(Boolean).join(" ");
   }
 
-  globalThis.HearthKitchen = { identify, keyOf, section, shortName, plainName, amountLeft, LEVELS, nearestLevel, isLow, useFirst, suggestMeals, matchAll, ownRecipe, habits, buyAgain, estimate, worthAsking, spoken, outlook, firstLook, weekly, daysLeft, LABELS, RECIPES };
+  globalThis.HearthKitchen = { identify, keyOf, section, shortName, plainName, suggestMeals, spoken, purchases, plan, score, weekly, LABELS, RECIPES };
 })();

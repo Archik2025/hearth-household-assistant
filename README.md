@@ -6,13 +6,12 @@ Hearth helps a household understand what it owns, what is running low, what is e
 
 ## What is in this repository now
 
-- Installable PWA: shared pantry, orders, and shopping list, stored in Supabase per household.
-- Home screen: what to use soon, what to buy, and one "Anything used up?" check at most every three days: tap the pictures of what is gone, and the rest is kept. The pantry works the same way. Bottom bar: Home, Pantry, Shopping.
-- Automatic pantry: delivered groceries are added in the same transaction that imports the order (`0009_automatic_pantry.sql`). A member only corrects mistakes, in Orders (`fix_order_line`).
-- Estimates: `estimate` in `kitchen.js` guesses what is running low or finished from how often the home buys it, or a typical figure when there is no rhythm. Guesses are worked out in the browser, always worded "probably", and never written to the ledger. An amount, a "yes" or an expiry date from a member always wins. All plain rules, with no AI.
-- Recipes: 38 built in, plus the home's own (typed, or saved as a link). "I cooked this" records the meal and what is left, in one transaction (`log_meal`).
+- Installable PWA with one page and nothing to fill in: what to buy in the next order, what to eat first, and one thing to cook tonight. Settings hold sharing, Gmail, the weekly message and account controls.
+- The engine is `plan` in `kitchen.js`: plain rules over grocery order history, no AI. A thing ordered on at least three days gets a rhythm (recent months weigh more, and a bigger purchase lasts longer). "Buy" and "Maybe" are set by the chance it is bought again within 10 days. "Eat first" is delivery date plus how long that food typically keeps; Hearth has no real expiry dates and can't see what was eaten.
+- `score` in `kitchen.js` checks the list against what was really ordered next. Settings shows the result to the member.
+- The earlier version, with a pantry, shopping list and recipes to update by hand, is on branch `claude/hands-off`. Its tables, functions and data are kept, and imports still stock the pantry ledger, but the app doesn't use them.
 - Produce photos in `img/` are edited from Fruits-360, CC BY-SA 4.0 (see `img/CREDITS.txt`); icons are Lucide (ISC); the font is Inter (OFL).
-- Shared homes: an owner sends a one-time invite link; everyone in the home sees the same orders, pantry, recipes and shopping list.
+- Shared homes: an owner sends a one-time invite link; everyone in the home sees the same page, worked out from everyone’s orders.
 - Gmail importer (`supabase/functions/gmail-import`) that reads Swiggy Instamart and restaurant order emails. It has no AI dependency.
 - Deterministic order rules: restaurant orders never become pantry stock; only delivered grocery quantities can be received.
 - Swiggy MCP Streamable HTTP transport helper and order-history normalizers.
@@ -22,7 +21,7 @@ Hearth helps a household understand what it owns, what is running low, what is e
 
 ## Important project status
 
-Household data is stored in Supabase and protected by row-level security. "Continue with Google" signs in, connects Gmail (read-only), and scans the last 12 months for Swiggy order emails. Delivered groceries enter the pantry by themselves; advertising leaflets, restaurant meals and cancelled orders do not. An email whose items don't add up to the printed total is not imported, and is counted as unreadable.
+Household data is stored in Supabase and protected by row-level security. "Continue with Google" signs in, connects Gmail (read-only), and scans the last 12 months for Swiggy order emails. The first year is read 60 emails at a time: the function returns `remaining` and the app repeats. Older email layouts it does not know are counted as unreadable. Advertising leaflets, restaurant meals and cancelled orders are not used. An email whose items don't add up to the printed total is not imported, and is counted as unreadable.
 
 Google access lasts about an hour. The Edge Function secrets `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` let the importer renew it by itself. Without them, background checks can't work and "Check for new orders" goes through Google again.
 
@@ -31,7 +30,7 @@ Google access lasts about an hour. The Edge Function secrets `GOOGLE_CLIENT_ID` 
 Migration `0010_background_checks.sql` uses `pg_cron` and `pg_net`:
 
 - `hearth-scan` (twice an hour) asks `gmail-import` to check each connected Gmail about every four hours.
-- `hearth-weekly` (Saturday 10:00 in India) asks `weekly-message` to notify homes that turned it on. It uses the same rules as the Home screen (`kitchen.js`).
+- `hearth-weekly` (Saturday 10:00 in India) asks `weekly-message` to notify homes that turned it on. It uses the same rules as the page (`kitchen.js`).
 - `hearth-tidy` clears old job records.
 
 The jobs prove who they are with a random key made inside the database (`private.job_settings`). It can only start these jobs. The keys that sign notifications are made by `weekly-message` on first use and stored encrypted.
