@@ -22,7 +22,7 @@ Hearth helps a household understand what it owns, what is running low, what is e
 
 ## Important project status
 
-Household data is stored in Supabase and protected by row-level security. "Continue with Google" signs in, connects Gmail (read-only), and scans the last 90 days for Swiggy order emails. Delivered groceries enter the pantry by themselves; advertising leaflets, restaurant meals and cancelled orders do not. An email whose items don't add up to the printed total is not imported, and is counted as unreadable.
+Household data is stored in Supabase and protected by row-level security. "Continue with Google" signs in, connects Gmail (read-only), and scans the last 12 months for Swiggy order emails. Delivered groceries enter the pantry by themselves; advertising leaflets, restaurant meals and cancelled orders do not. An email whose items don't add up to the printed total is not imported, and is counted as unreadable.
 
 Google access lasts about an hour. The Edge Function secrets `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` let the importer renew it by itself. Without them, background checks can't work and "Check for new orders" goes through Google again.
 

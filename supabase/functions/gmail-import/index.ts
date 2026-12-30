@@ -14,8 +14,9 @@ const cors = {
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: cors });
 
 const GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me/messages";
-const SEARCH = "from:(noreply@instamart.in OR noreply@swiggy.in) subject:(delivered OR cancelled) newer_than:90d";
-const MAX_MESSAGES = 300;
+const SEARCH = "from:(noreply@instamart.in OR noreply@swiggy.in) subject:(delivered OR cancelled) newer_than:365d";
+const MAX_MESSAGES = 800;
+const BATCH = 60; // New emails read in one run, newest first. A first year takes several runs: the caller repeats while "remaining" is above 0.
 const PARALLEL = 8;
 
 const toB64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -124,7 +125,7 @@ Deno.serve(async (req: Request) => {
     .eq("household_id", household).eq("provider", "gmail").not("provider_order_id", "is", null).limit(5000);
   if (knownError) return json(500, { error: "order_lookup_failed" });
   const seen = new Set((known || []).map((row: { provider_message_id: string }) => row.provider_message_id));
-  const fresh = ids.filter((id) => !seen.has(id));
+  const unread = ids.filter((id) => !seen.has(id)), fresh = unread.slice(0, BATCH);
 
   const counts = { imported: 0, updated: 0, duplicate: 0, skipped: 0, unreadable: 0, failed: 0 };
   // deno-lint-ignore no-explicit-any
@@ -149,5 +150,5 @@ Deno.serve(async (req: Request) => {
     else counts[data as "imported" | "updated" | "duplicate" | "skipped"]++;
   }
   await admin.from("connected_accounts").update({ checked_at: new Date().toISOString() }).eq("id", account.id);
-  return json(200, { ok: true, scanned: ids.length, ...counts });
+  return json(200, { ok: true, scanned: ids.length, remaining: unread.length - fresh.length, ...counts });
 });
