@@ -10,7 +10,7 @@ Hearth helps a household understand what it owns, what is running low, what is e
 - The engine is `plan` in `kitchen.js`: plain rules over grocery order history, no AI. A thing ordered on at least three days gets a rhythm (recent months weigh more, and a bigger purchase lasts longer). "Buy" and "Maybe" are set by the chance it is bought again within 10 days. "Eat first" is delivery date plus how long that food typically keeps; Hearth has no real expiry dates and can't see what was eaten.
 - `score` in `kitchen.js` checks the list against what was really ordered next. Settings shows the result to the member.
 - The earlier version, with a pantry, shopping list and recipes to update by hand, is on branch `claude/hands-off`. Its tables, functions and data are kept, and imports still stock the pantry ledger, but the app doesn't use them.
-- Produce photos in `img/` are edited from Fruits-360, CC BY-SA 4.0 (see `img/CREDITS.txt`); icons are Lucide (ISC); the font is Inter (OFL).
+- Produce photos in `img/` are edited from Fruits-360, CC BY-SA 4.0 (see `img/CREDITS.txt`); icons are Lucide (ISC); the font is Figtree (OFL); the line drawings in `img/empty-*.svg` were made for Hearth.
 - Shared homes: an owner sends a one-time invite link; everyone in the home sees the same page, worked out from everyone’s orders.
 - Gmail importer (`supabase/functions/gmail-import`) that reads Swiggy Instamart and restaurant order emails. It has no AI dependency.
 - Deterministic order rules: restaurant orders never become pantry stock; only delivered grocery quantities can be received.

@@ -14,7 +14,7 @@ const shortDate = value => {
 
 let client, user = null, home = null, gmail = null, scanning = false;
 let members = [], orders = [];
-const { identify, plan, score, LABELS } = window.HearthKitchen;
+const { identify, plan, score, spoken, LABELS } = window.HearthKitchen;
 let status = ""; // What the email check is doing or found.
 
 /* ---------- Messages ---------- */
@@ -76,15 +76,19 @@ const ic = name => `<svg class="ic" aria-hidden="true"><use href="./icons/ui.svg
 const PHOTOS = new Set(["tomato", "onion", "potato", "beetroot", "carrot", "cucumber", "banana", "brinjal", "cauliflower", "capsicum", "lemon", "ginger", "garlic", "cabbage"]);
 const ICONS = { milk: "milk", curd: "milk", butter: "milk", paneer: "milk", egg: "egg", bread: "croissant", chicken: "drumstick", sausage: "drumstick", oil: "droplet", atta: "wheat", rice: "wheat", rava: "wheat", poha: "wheat", besan: "wheat", dal: "bean", chickpeas: "bean", beans: "bean", broadbeans: "bean", peas: "bean", fruit: "apple", noodles: "soup", pasta: "soup", lettuce: "salad" };
 const KIND_ICONS = { fresh: "leaf", snack: "cookie", home: "spray-can" };
-function thumb(name, key = identify(name).key) {
+function picture(name, size, key = identify(name).key) {
   const photo = PHOTOS.has(key) ? key : key === "fruit" && /\bapples?\b/i.test(name) ? "apple" : "";
-  return `<span class="thumb">${photo ? `<img src="./img/${photo}.webp" alt="" width="44" height="44">` : ic(ICONS[key] || KIND_ICONS[identify(name).kind] || "package")}</span>`;
+  return photo ? `<img src="./img/${photo}.webp" alt="" width="${size}" height="${size}">` : ic(ICONS[key] || KIND_ICONS[identify(name).kind] || "package");
 }
+const thumb = name => `<span class="thumb">${picture(name, 56)}</span>`;
+const drawing = name => `<img class="drawing" src="./img/empty-${name}.svg" alt="" width="240" height="176">`;
 const agoText = days => days === 0 ? "today" : days === 1 ? "yesterday" : `${days} days ago`;
 const byText = left => left <= 0 ? "Today" : left === 1 ? "Tomorrow" : `In ${left} days`;
 const EXPIRED = "Your Gmail connection has ended, so new deliveries aren’t coming in.";
-const row = (product, name, detail, side = "") => `<li class="row">${thumb(product)}<span class="grow"><b>${esc(name)}</b>${detail ? `<small>${esc(detail)}</small>` : ""}</span>${side}</li>`;
-const block = (title, body) => `<section><h2>${title}</h2>${body}</section>`;
+const row = (product, name, detail) => `<li class="row">${thumb(product)}<span class="grow"><b>${esc(name)}</b><small>${esc(detail)}</small></span></li>`;
+const tile = item => `<li class="tile">${picture(item.product, 88)}<b>${esc(item.name)}</b><span class="state ${item.left <= 1 ? "now" : "soon"}">${byText(item.left)}</span></li>`;
+const block = (name, title, body) => `<section class="${name}"><h2>${title}</h2>${body}</section>`;
+const listed = names => new Intl.ListFormat("en-GB").format(names);
 // The whole app: buy, eat first, cook. Everything comes from past orders, so there is nothing to fill in.
 function renderPage() {
   const now = new Date(), { count, buy, maybe, eat, cook, learning } = plan(orders, now);
@@ -93,20 +97,21 @@ function renderPage() {
   let html = "";
   if (status === EXPIRED) html += connect(EXPIRED, "Reconnect Gmail");
   if (!count) {
-    html += scanning ? "<h1>Reading your orders…</h1><p class=\"muted\">This takes about a minute the first time.</p>"
-      : connected() ? "<h1>No Instamart orders yet</h1><p class=\"muted\">Hearth looked through the last 12 months of your email. Your page fills in by itself after your next delivery.</p>"
-      : "<h1>Your page is empty</h1>" + connect("Connect Gmail and Hearth will read your Swiggy Instamart order emails.", "Connect Gmail");
+    html += scanning ? drawing("letters") + "<h1>Reading your orders…</h1><p class=\"muted\">This takes about a minute the first time.</p>"
+      : connected() ? drawing("crate") + "<h1>No Instamart orders yet</h1><p class=\"muted\">Hearth looked through the last 12 months of your email. Your page fills in by itself after your next delivery.</p>"
+      : drawing("letters") + "<h1>Your page is empty</h1>" + connect("Connect Gmail and Hearth will read your Swiggy Instamart order emails.", "Connect Gmail");
   } else {
     const names = maybe.map(item => identify(item.product).key ? item.name.toLowerCase() : item.name).join(", ");
+    if (learning) html += drawing("three");
     html += `<h1>${buy.length ? plural(buy.length, "thing") + " to buy" : learning ? "Learning what you buy" : "Nothing to buy yet"}</h1>`;
     if (learning) html += '<p class="muted">Hearth needs to see you order something three times. It will tell you here when it’s time again.</p>';
-    if (buy.length || maybe.length) html += block("Buy in your next order", `<ul class="card">${buy.map(item => row(item.product, item.name, `Every ${item.every === 1 ? "day" : `${item.every} days`} or so, last ${agoText(item.since)}`)).join("")}${maybe.length ? `<li class="maybe">Maybe also ${esc(names)}</li>` : ""}</ul>`);
-    if (eat.length) html += block("Eat these first", `<ul class="card">${eat.map(item => row(item.product, item.name, "", `<span class="state ${item.left <= 1 ? "now" : "soon"}">${byText(item.left)}</span>`)).join("")}</ul>`);
+    if (buy.length || maybe.length) html += block("buy", "Buy in your next order", `<ul class="rows">${buy.map(item => row(item.product, item.name, `Every ${item.every === 1 ? "day" : `${item.every} days`} or so, last ${agoText(item.since)}`)).join("")}${maybe.length ? `<li class="maybe">Maybe also ${esc(names)}</li>` : ""}</ul>`);
+    if (eat.length) html += block("eat", "Eat these first", `<ul class="tiles">${eat.map(tile).join("")}</ul>`);
     const without = cook ? cook.extras.filter(key => !cook.uses.some(item => identify(item.product_name).key === key)).map(key => LABELS[key].toLowerCase()) : [];
-    if (cook) html += block("Cook tonight", `<details class="card cook"><summary>${thumb(cook.uses[0].product_name)}<span class="grow"><b>${esc(cook.name)}</b><small>${cook.minutes} min, from what you ordered</small></span></summary>${without.length ? `<p class="muted small">You can leave out: ${esc(without.join(", "))}.</p>` : ""}<ol>${cook.steps.map(step => `<li>${esc(step)}</li>`).join("")}</ol></details>`);
+    if (cook) html += block("cook", "Cook tonight", `<details><summary><span class="grow"><b>${esc(cook.name)}</b><small>${cook.minutes} min, with the ${esc(listed(cook.uses.map(item => spoken(item.product_name))))} you ordered</small></span></summary>${without.length ? `<p class="small">You can leave out: ${esc(without.join(", "))}.</p>` : ""}<ol>${cook.steps.map(step => `<li>${esc(step)}</li>`).join("")}</ol></details>`);
   }
   $("page").innerHTML = html;
-  $("status").textContent = [count && !scanning ? `Worked out from ${plural(count, "order")}. Nothing to update.` : "", status === EXPIRED ? "" : status].filter(Boolean).join(" ");
+  $("status").textContent = [count && !scanning ? `Worked out from ${plural(count, "order")}. Nothing to update.` : "", status === EXPIRED || (scanning && !count) ? "" : status].filter(Boolean).join(" ");
 }
 const setStatus = text => { status = text; renderPage(); };
 
