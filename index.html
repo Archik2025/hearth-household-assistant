@@ -2,8 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#f5f6f7"><meta name="description" content="Hearth reads your grocery order emails and tells you what to buy next and what to eat first">
-<link rel="manifest" href="./manifest.webmanifest"><link rel="icon" href="./icons/icon.svg"><link rel="apple-touch-icon" href="./icons/icon-180.png"><link rel="preload" href="./fonts/inter.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="./styles.css">
+<meta name="theme-color" content="#ffffff"><meta name="description" content="Hearth reads your grocery order emails and tells you what to buy next and what to eat first">
+<link rel="manifest" href="./manifest.webmanifest"><link rel="icon" href="./icons/icon.svg"><link rel="apple-touch-icon" href="./icons/icon-180.png"><link rel="preload" href="./fonts/figtree.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="./styles.css">
 <title>Hearth — Household Assistant</title>
 </head>
 <body>
@@ -14,16 +14,21 @@
   <section id="loading" class="center muted">Opening your home…</section>
 
   <section id="welcome" class="welcome" hidden>
+    <div class="intro">
     <span class="brand"><img src="./icons/icon.svg" alt="" width="36" height="36"> Hearth</span>
     <p id="invited" class="notice" hidden>You’ve been invited to share a home on Hearth. Sign in to see who it’s from.</p>
     <h1>Know what to buy and what to eat first</h1>
     <p>Hearth reads your Swiggy Instamart order emails and works it out. You never update anything.</p>
-    <div class="sample" role="img" aria-label="Example: buy onions, you buy them about every 12 days. Eat the tomatoes today."><small>For example</small>
-      <div><img src="./img/onion.webp" alt="" width="44" height="44"><span>Buy onions. You buy them about every 12 days.</span></div>
-      <div><img src="./img/tomato.webp" alt="" width="44" height="44"><span>Eat the tomatoes today.</span></div></div>
     <button class="primary wide" id="signInGmail" type="button">Continue with Google</button>
     <button class="quiet wide" id="signInOnly" type="button" hidden>Join without connecting Gmail</button>
     <p class="muted small">Google will ask to let Hearth read your email. Hearth only looks for Swiggy order emails, and it can’t send, change or delete anything. <a href="./privacy.html">Privacy</a></p>
+    </div>
+    <div class="sample" role="img" aria-label="Example page. Buy onions: every 12 days or so, last 12 days ago. Eat first: tomatoes today, bananas in 2 days."><small>For example</small>
+      <b>Buy in your next order</b>
+      <div class="row"><span class="thumb"><img src="./img/onion.webp" alt="" width="56" height="56"></span><span class="grow"><b>Onions</b><small>Every 12 days or so, last 12 days ago</small></span></div>
+      <b>Eat these first</b>
+      <div class="tiles"><div class="tile"><img src="./img/tomato.webp" alt="" width="88" height="88"><b>Tomatoes</b><span class="state now">Today</span></div><div class="tile"><img src="./img/banana.webp" alt="" width="88" height="88"><b>Bananas</b><span class="state soon">In 2 days</span></div></div>
+    </div>
   </section>
 
   <section id="today" class="tab" hidden>
